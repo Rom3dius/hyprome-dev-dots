@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run after the hyprome image provides the native Voxtype RPM.
+set -euo pipefail
+if [[ ! -x /usr/bin/voxtype ]]; then
+  printf '%s\n' 'Voxtype is not installed in this image yet; skipping dictation setup.'
+  exit 0
+fi
+
+# The old image enabled hyprvoice globally. User masks override those presets.
+systemctl --user disable --now hyprvoice.service setup-hyprvoice.service 2>/dev/null || true
+for unit in hyprvoice.service setup-hyprvoice.service; do
+  if [[ -f "$HOME/.config/systemd/user/$unit" && ! -L "$HOME/.config/systemd/user/$unit" ]]; then
+    mv "$HOME/.config/systemd/user/$unit" "$HOME/.config/systemd/user/$unit.pre-voxtype"
+  fi
+  systemctl --user mask "$unit"
+done
+
+# Framework AI 300 UCM profiles hide the working analog internal mic on jack
+# changes. Scope the fallback to this model and its HDA card, leaving HDMI,
+# Bluetooth and other machines alone. No root access or reboot required.
+if [[ $(< /sys/class/dmi/id/sys_vendor) == Framework &&
+      $(< /sys/class/dmi/id/product_name) == 'Laptop 13 (AMD Ryzen AI 300 Series)' ]]; then
+  wp_dir="$HOME/.config/wireplumber/wireplumber.conf.d"
+  wp_file="$wp_dir/51-framework-ai300-microphone.conf"
+  mkdir -p "$wp_dir"
+  if ! cmp -s "$HOME/.config/voxtype/framework-ai300-microphone.conf" "$wp_file"; then
+    install -m 644 "$HOME/.config/voxtype/framework-ai300-microphone.conf" "$wp_file"
+    systemctl --user restart wireplumber
+    # Wait for card enumeration after WirePlumber restarts.
+    for ((attempt = 0; attempt < 30; attempt++)); do
+      if pactl set-card-profile alsa_card.pci-0000_c1_00.6 output:analog-stereo+input:analog-stereo 2>/dev/null; then
+        pactl set-default-source alsa_input.pci-0000_c1_00.6.analog-stereo
+        pactl set-source-port alsa_input.pci-0000_c1_00.6.analog-stereo analog-input-internal-mic
+        break
+      fi
+      sleep 0.2
+    done
+    if ((attempt == 30)); then
+      printf '%s\n' 'Framework audio card did not become ready; check audio settings.' >&2
+      exit 1
+    fi
+  fi
+fi
+
+/usr/bin/voxtype setup --download --model small.en --no-post-install
+systemctl --user daemon-reload
+systemctl --user enable voxtype.service
+if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+  systemctl --user restart voxtype.service
+fi

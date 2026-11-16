@@ -1,0 +1,30 @@
+# Local English dictation. The system default microphone is selected in audio settings.
+state_file = "auto"
+[hotkey]
+enabled = false
+mode = "toggle"
+[audio]
+device = "default"
+max_duration_secs = 120
+[audio.feedback]
+enabled = true
+[whisper]
+model = "small.en"
+language = "en"
+streaming = false
+threads = 8
+[streaming]
+interval_secs = 2.0
+revision_mode = false
+[output]
+mode = "type"
+fallback_to_clipboard = true
+auto_submit = false
+smart_auto_submit = false
+shift_enter_newlines = true
+pre_type_delay_ms = 300
+[tray]
+enabled = true
+# The CPU package uses the tray and audio cues instead of an OSD frontend.
+[osd]
+enabled = false

@@ -119,3 +119,7 @@ if [ ! -f ~/.local/state/caelestia/wallpaper/path.txt ] && command -v caelestia 
   # THEMING.md) — darkgreen is the closest built-in match.
   caelestia scheme set -n darkgreen
 fi
+
+# Native Voxtype comes from the hyprome image; models and session setup are
+# user-owned. Older images skip this until the RPM is available.
+"$HOME/.local/bin/setup-voxtype"
