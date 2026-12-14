@@ -97,7 +97,7 @@ class DictationSubmitTests(unittest.TestCase):
                 patch.object(self.module.subprocess, 'run') as run:
             self.module.release()
         self.assertEqual([call.args[0] for call in run.call_args_list], [
-            ['/usr/bin/wtype', '--', 'hello'], ['/usr/bin/wtype', '-k', 'Return']])
+            [self.module.WTYPE, '--', 'hello'], [self.module.WTYPE, '-k', 'Return']])
         self.assertFalse(self.transcript.exists())
 
     def test_empty_and_failed_outcomes_never_type_or_submit(self):

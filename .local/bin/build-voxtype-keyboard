@@ -1,0 +1,71 @@
+#!/usr/bin/python3
+"""Install a private, pinned wtype with safe text keycodes for dictation."""
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+COMMIT = "4b9cc29664f178cf380ccfe7f98405d38dffda3c"
+SOURCE_SHA256 = "675a66a23e5c9d3b6b39c7880da3f3716ce1bef987b63294557f26e340d6c9c5"
+HOME = Path.home()
+RESOURCES = Path(__file__).resolve().parents[1] / "share/local-inference/voxtype-keyboard"
+
+
+def main():
+    inputs = [RESOURCES / name for name in ("Dockerfile", "controls.patch")]
+    fingerprint = hashlib.sha256(COMMIT.encode() + b"".join(p.read_bytes() for p in inputs)).hexdigest()
+    destination = HOME / ".local/share/voxtype-keyboard" / fingerprint[:12]
+    binary = destination / "wtype"
+    if not binary.is_file():
+        engine = shutil.which("podman", path="/usr/bin:/bin") or shutil.which("docker")
+        if not engine:
+            raise SystemExit("Install Podman or Docker to build the dictation keyboard helper.")
+        cache = HOME / ".cache/local-inference"
+        cache.mkdir(parents=True, exist_ok=True)
+        archive_path = cache / SOURCE_SHA256
+        if not archive_path.is_file() or hashlib.sha256(archive_path.read_bytes()).hexdigest() != SOURCE_SHA256:
+            data = urllib.request.urlopen(f"https://codeload.github.com/atx/wtype/tar.gz/{COMMIT}", timeout=60).read()
+            if hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
+                raise RuntimeError("wtype source archive SHA256 mismatch")
+            archive_path.write_bytes(data)
+        with tempfile.TemporaryDirectory(prefix="voxtype-keyboard-", dir=cache) as temporary:
+            work = Path(temporary)
+            with tarfile.open(archive_path) as archive:
+                archive.extractall(work, filter="data")
+            source = work / ("wtype-" + COMMIT)
+            subprocess.run(["git", "apply", str(inputs[1])], cwd=source, check=True)
+            image = "localhost/voxtype-keyboard-builder:" + fingerprint[:12]
+            if subprocess.run([engine, "image", "inspect", image], capture_output=True).returncode:
+                subprocess.run([engine, "build", "--no-cache", "-f", str(inputs[0]),
+                                "-t", image, str(RESOURCES)], check=True)
+            subprocess.run([engine, "run", "--rm", "-v", f"{source}:/build:Z", image,
+                            "bash", "-euc", "meson setup build && meson compile -C build"], check=True)
+            symbols = subprocess.check_output([engine, "run", "--rm", "-v", f"{source}:/build:Z",
+                                               image, "objdump", "-T", "/build/build/wtype"])
+            versions = [tuple(map(int, v)) for v in re.findall(rb"GLIBC_(\d+)\.(\d+)", symbols)]
+            if not versions or max(versions) > (2, 35):
+                raise RuntimeError("Keyboard helper exceeds the glibc 2.35 compatibility floor")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+                staged = Path(staging)
+                shutil.copy2(source / "build/wtype", staged / "wtype")
+                shutil.copy2(source / "LICENSE", staged / "LICENSE")
+                (staged / "source-fingerprint").write_text(fingerprint + "\n")
+                staged.rename(destination)
+    link = HOME / ".local/libexec/voxtype/wtype"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.exists() and not link.is_symlink():
+        raise RuntimeError(f"Refusing to overwrite existing keyboard helper {link}")
+    temporary = link.with_name(".wtype.install")
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(binary)
+    temporary.replace(link)
+    print(f"Installed private dictation keyboard helper: {binary}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

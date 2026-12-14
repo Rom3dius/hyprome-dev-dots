@@ -27,6 +27,11 @@ def run(args, **kwargs):
 
 def main():
     binary, wav = map(lambda p: str(Path(p).resolve()), sys.argv[1:])
+    if os.environ.get('VOXTYPE_TEST_REAL_WTYPE'):
+        display = Path(os.environ.get('WAYLAND_DISPLAY', ''))
+        assert display.is_absolute() and display.is_socket() and (
+            display.resolve().parent != Path(os.environ['XDG_RUNTIME_DIR']).resolve()
+        ), 'Forwarded keyboard output requires an absolute, isolated Wayland socket'
     name = f'voxtype_stream_test_{os.getpid()}'
     module = run(['pactl', 'load-module', 'module-null-sink', f'sink_name={name}'])
     daemon = None
@@ -41,7 +46,10 @@ def main():
             fake = fakebin / 'wtype'
             fake.write_text('#!/usr/bin/python3\nimport json,os,sys,time\n'
                             'with open(os.environ["VOXTYPE_TEST_OUTPUT"],"a") as f:\n'
-                            ' f.write(json.dumps({"time":time.monotonic(),"args":sys.argv[1:]})+"\\n")\n')
+                            ' f.write(json.dumps({"time":time.monotonic(),"args":sys.argv[1:]})+"\\n")\n'
+                            'if real := os.environ.get("VOXTYPE_TEST_REAL_WTYPE"):\n'
+                            ' import subprocess\n'
+                            ' subprocess.run([real,*sys.argv[1:]],check=True)\n')
             fake.chmod(0o755)
             alsa = root / 'alsa.conf'
             alsa.write_text('pcm.!default { type pipewire capture_node "' + name + '" }\n')

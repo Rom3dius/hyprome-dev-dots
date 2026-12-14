@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 HOLD_SECONDS = 0.3
 VOXTYPE = str(Path.home() / ".local/bin/voxtype")
+WTYPE = str(Path.home() / ".local/libexec/voxtype/wtype")
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) / "voxtype-key"
 
 
@@ -81,10 +82,10 @@ def release():
                     lines = text.splitlines()
                     for index, line in enumerate(lines):
                         if index:
-                            subprocess.run(["/usr/bin/wtype", "-M", "shift", "-k", "Return", "-m", "shift"], check=True)
+                            subprocess.run([WTYPE, "-M", "shift", "-k", "Return", "-m", "shift"], check=True)
                         if line:
-                            subprocess.run(["/usr/bin/wtype", "--", line], check=True)
-                    subprocess.run(["/usr/bin/wtype", "-k", "Return"], check=True)
+                            subprocess.run([WTYPE, "--", line], check=True)
+                    subprocess.run([WTYPE, "-k", "Return"], check=True)
             finally:
                 transcript.unlink(missing_ok=True)
                 save_state({})

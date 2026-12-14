@@ -1,0 +1,67 @@
+--- a/main.c
++++ b/main.c
+@@ -353,10 +353,23 @@
+ }
+ 
+ 
++// Private dictation controls must carry their real physical keycodes as well
++// as their keysyms. Editors can handle Escape before considering the keysym.
++static unsigned int control_keycode(struct wtype *wtype, unsigned int code)
++{
++	switch (wtype->keymap[code - 1].xkb) {
++	case XKB_KEY_BackSpace: return 14;
++	case XKB_KEY_Return: return 28;
++	case XKB_KEY_Shift_L: return 42;
++	case XKB_KEY_Shift_R: return 54;
++	default: return code;
++	}
++}
++
+ static void run_key(struct wtype *wtype, struct wtype_command *cmd)
+ {
+ 	zwp_virtual_keyboard_v1_key(
+-		wtype->keyboard, 0, cmd->single_key_code,
++		wtype->keyboard, 0, control_keycode(wtype, cmd->single_key_code),
+ 		cmd->type == WTYPE_COMMAND_KEY_PRESS ?
+ 			WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED
+ 	);
+@@ -375,6 +388,8 @@
+ 			upload_keymap(wtype);
+ 		}
+ 		key_code = text_keycodes[(key_code - 1) % ARRAY_SIZE(text_keycodes)];
++	} else {
++		key_code = control_keycode(wtype, key_code);
+ 	}
+ 
+ 	zwp_virtual_keyboard_v1_key(
+@@ -493,6 +508,12 @@
+ 	size_t maximum = wtype->literal_only
+ 		? text_keycodes[ARRAY_SIZE(text_keycodes) - 1] + 8
+ 		: wtype->keymap_len + 9;
++	if (!wtype->literal_only) {
++		for (size_t i = first; i < end; i++) {
++			size_t code = control_keycode(wtype, i + 1) + 8;
++			if (code > maximum) maximum = code;
++		}
++	}
+ 
+ 	char filename[] = "/tmp/wtype-XXXXXX";
+ 	int fd = mkstemp(filename);
+@@ -512,7 +533,7 @@
+ 		maximum
+ 	);
+ 	for (size_t i = first; i < end; i++) {
+-		size_t code = wtype->literal_only ? text_keycodes[i - first] : i + 1;
++		size_t code = wtype->literal_only ? text_keycodes[i - first] : control_keycode(wtype, i + 1);
+ 		fprintf(f, "<K%ld> = %ld;\n", i + 1, code + 8);
+ 	}
+ 	fprintf(f, "};\n");
+@@ -576,6 +597,8 @@
+ 	);
+ 
+ 	upload_keymap(&wtype);
++	// Let the client install the new virtual keyboard before its first key.
++	usleep(50000);
+ 	run_commands(&wtype);
+ 
+ 	for (unsigned int i = 0; i < wtype.command_count; i++) {

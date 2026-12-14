@@ -9,7 +9,7 @@ ConditionPathExists=%h/.local/bin/voxtype
 
 [Service]
 ExecStart=%h/.local/bin/voxtype daemon
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=PATH=%h/.local/libexec/voxtype:%h/.local/bin:/usr/local/bin:/usr/bin
 Restart=on-failure
 RestartSec=3
 

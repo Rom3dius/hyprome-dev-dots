@@ -22,6 +22,9 @@ patch and installs upstream FastFlowLM 1.0.16 under `~/.local/share`, with
 explicit symlinks in `~/.local/bin`. The first Voxtype build requires Podman
 or Docker and downloads a Rust toolchain and build dependencies in an Ubuntu
 22.04 container. Subsequent installs reuse the build while its inputs match.
+It also builds a private keyboard helper under `~/.local/libexec/voxtype`;
+Voxtype's service and hold-to-submit helper use it without replacing the
+system's `wtype` command.
 It works on
 Fedora Atomic without waiting for a new image or layering an RPM. FastFlowLM's
 portable archive includes XRT and its XDNA plugin. The host still needs an
@@ -67,6 +70,19 @@ time to finalize after stopping. Lower latency for long recordings is tracked
 in [bean bmjr](.beans/hyprome-dev-dots-bmjr--reduce-long-recording-latency-in-remote-npu-live-d.md).
 Keep the cursor and focus in place while dictating.
 Hold mode keeps all streaming output in memory until release.
+
+If live words run together, check that the service's PATH starts with
+`~/.local/libexec/voxtype` and run `~/.local/bin/install-local-inference voxtype`
+followed by `systemctl --user daemon-reload` and `systemctl --user restart voxtype`.
+The system's wtype 0.4 maps the first distinct character to physical Escape;
+live suffixes usually start with a space, which editors handling Escape can
+swallow. Its generated keycodes can also turn punctuation into Backspace.
+The private helper pins upstream's printable-keycode fix at commit
+`4b9cc29664f178cf380ccfe7f98405d38dffda3c`, with a small patch preserving real
+Backspace/Enter/Shift keycodes and allowing the new keyboard to initialize.
+See [the upstream report](https://github.com/atx/wtype/issues/71) and the
+actual-browser regression fixture under
+`.local/share/local-inference/voxtype-keyboard`.
 
 The patch, container definition and real-time speech smoke test are tracked
 under `.local/share/local-inference/voxtype-streaming`. Run

@@ -16,6 +16,7 @@ RESOURCES = Path(__file__).resolve().parents[1] / "share/local-inference/voxtype
 
 
 def main():
+    subprocess.run([str(Path(__file__).resolve().with_name("build-voxtype-keyboard"))], check=True)
     inputs = [RESOURCES / name for name in (
         "Dockerfile", "remote-streaming.patch", "remote_streaming_smoke.rs")]
     fingerprint = hashlib.sha256(COMMIT.encode() + b"".join(p.read_bytes() for p in inputs)).hexdigest()

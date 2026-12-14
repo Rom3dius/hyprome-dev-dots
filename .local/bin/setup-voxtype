@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run after setup-local-inference has installed the user-local binaries.
 set -euo pipefail
-if [[ ! -x "$HOME/.local/bin/voxtype" || ! -x "$HOME/.local/bin/flm" ]]; then
+if [[ ! -x "$HOME/.local/bin/voxtype" || ! -x "$HOME/.local/bin/flm" ||
+      ! -x "$HOME/.local/libexec/voxtype/wtype" ]]; then
   printf '%s\n' 'Run ~/.local/bin/setup-local-inference before setting up dictation.' >&2
   exit 1
 fi

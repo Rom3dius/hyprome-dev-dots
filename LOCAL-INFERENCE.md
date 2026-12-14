@@ -11,6 +11,9 @@ Pinned versions: llama-swap v282, llama.cpp b13267 (Vulkan), Voxtype 1.3.2
 (container-built remote-streaming patch), and FastFlowLM 1.0.16 (portable XRT
 build with audio). The first Voxtype build requires Podman or Docker; its
 source commit, archive SHA256, Rust toolchain and Ubuntu image are pinned.
+Voxtype also builds a checksum-pinned private wtype helper for safe live text
+and revision keys in Chromium/Electron editors. Only dictation uses that
+helper; `/usr/bin/wtype` remains managed by the OS.
 Other binary SHA256 digests
 come from each upstream GitHub release asset. Bump versions and digests together
 in `install-local-inference`. Existing regular binaries are preserved as

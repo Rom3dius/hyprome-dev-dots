@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Voxtype isolated keyboard fixture</title>
+<textarea id="input" autofocus></textarea>
+<div id="editor" contenteditable="true"></div>
+<script>
+  window.keyEvents = [];
+  document.addEventListener('keydown', event => {
+    keyEvents.push({key: event.key, code: event.code, shift: event.shiftKey});
+    // Rich editors and application shortcuts can consume physical Escape.
+    // A literal space must never arrive on that keycode.
+    if (event.code === 'Escape') event.preventDefault();
+  });
+</script>
