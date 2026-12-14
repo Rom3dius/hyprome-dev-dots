@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+"$HOME/.local/bin/install-local-inference"
+"$HOME/.local/bin/llama-swap" -config "$HOME/.config/llama-swap/config.yaml" -validate
+systemctl --user disable --now llama-server.service 2>/dev/null || true
+systemctl --user disable hyprome-dev.service 2>/dev/null || true
+systemctl --user daemon-reload
+systemctl --user enable --now llama-swap.service
+if [[ $(loginctl show-user "$USER" -p Linger --value) != yes ]]; then
+  echo 'To keep inference available after logout: loginctl enable-linger "$USER"'
+fi

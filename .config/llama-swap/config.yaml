@@ -1,0 +1,16 @@
+# Native Vulkan chat serving. No distrobox or Homebrew libraries required.
+# ${env.HOME} and ${PORT} are expanded by llama-swap, not a shell.
+healthCheckTimeout: 180
+models:
+  qwen-agentworld-35b:
+    cmd: >-
+      "${env.HOME}/.local/bin/llama-server"
+      --host 127.0.0.1
+      --port ${PORT}
+      --model "${env.HOME}/.cache/huggingface/hub/models--unsloth--Qwen-AgentWorld-35B-A3B-GGUF/snapshots/3a305abf5cfd119ee999dfe929c433746edd8d63/Qwen-AgentWorld-35B-A3B-UD-Q4_K_XL.gguf"
+      --ctx-size 131072
+      --n-gpu-layers 999
+      -fa on
+      --cache-type-k q4_0
+      --cache-type-v q4_0
+    aliases: [qwen-agentworld, agentworld]

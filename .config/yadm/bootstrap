@@ -11,9 +11,7 @@ if command -v systemctl &>/dev/null && systemctl --user --version &>/dev/null; t
   systemctl --user start hyprmoncfgd.service
   systemctl --user enable caelestia-shell-watch.service
   systemctl --user start caelestia-shell-watch.service
-  # llama-server + mcp-servers: manual only (GPU-heavy)
-  # Start with: systemctl --user start llama-server
-  # (mcp-servers starts/stops automatically with llama-server)
+  # Native inference is set up below; llama-swap loads backends on demand.
 fi
 
 # Install the font
@@ -120,6 +118,6 @@ if [ ! -f ~/.local/state/caelestia/wallpaper/path.txt ] && command -v caelestia 
   caelestia scheme set -n darkgreen
 fi
 
-# Native Voxtype comes from the hyprome image; models and session setup are
-# user-owned. Older images skip this until the RPM is available.
+# Native user-local inference binaries also work on older Atomic images.
+"$HOME/.local/bin/setup-local-inference"
 "$HOME/.local/bin/setup-voxtype"

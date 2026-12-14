@@ -36,3 +36,12 @@ This was decommissioned and replaced with the upstream llama-swap proxy + a nati
 - [x] Upstream llama-swap binary installed and configured.
 - [x] llama-swap.service enabled, active, and persists (linger enabled).
 - [x] Chat completion against qwen-agentworld-35b via http://127.0.0.1:1337/v1 succeeds.
+
+## Reproducibility follow-through (2026-12-14)
+
+The deployed llama-swap configuration and unit are now tracked in dotfiles;
+`llama-server.service` is removed here too, so bootstrap cannot restore it.
+`install-local-inference` installs pinned, checksum-verified upstream host
+binaries for llama.cpp, llama-swap, Voxtype and FastFlowLM without an image
+update. `setup-local-inference` disables the obsolete services and enables the
+proxy. See LOCAL-INFERENCE.md for versions, model cache prerequisites and checks.
