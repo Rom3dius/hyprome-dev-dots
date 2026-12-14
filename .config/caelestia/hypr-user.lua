@@ -93,5 +93,9 @@ hl.bind("XF86Refresh", hl.dsp.exec_cmd("wtype -k F5"))
 -- window_rule needed.
 hl.bind("SUPER + F1", hl.dsp.exec_cmd("$HOME/.local/bin/keybind-cheatsheet"))
 
+-- Consume the press so V never leaks; the release handler selects tap/hold.
+hl.bind("SUPER + V", hl.dsp.exec_cmd("$HOME/.local/bin/voxtype-key press"))
+hl.bind("SUPER + V", hl.dsp.exec_cmd("$HOME/.local/bin/voxtype-key release"), { release = true })
+
 -- Added by hyprmoncfg: its generated monitor rules load last, so nothing before this can override the applied layout.
 do local path = os.getenv("HOME") .. "/.config/hypr/hyprmoncfg-monitors.lua"; local file = io.open(path, "r"); if file then file:close(); dofile(path) end end

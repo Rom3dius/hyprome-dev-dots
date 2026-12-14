@@ -118,6 +118,18 @@ almost exactly (same `wpctl`/`brightnessctl` commands).
 | `CTRL + SUPER + Backspace` | Stop |
 | `SUPER + SHIFT + M` | Mute |
 
+## Dictation
+
+| Bind | Action |
+|---|---|
+| Tap `SUPER + V` | Record; tap again to insert the completed transcript without sending |
+| Hold `SUPER + V` | After 300 ms, record until release, then transcribe and press Enter |
+
+Settings: `voxtype configure`, or Settings from the tray menu. Transcription
+runs locally with Whisper `small.en` and follows the default audio input.
+Tap mode inserts text for review. Hold mode submits with Enter in the focused application.
+See [DICTATION.md](DICTATION.md) for setup and audio troubleshooting.
+
 ## Removed from the old config
 
 - **Exit Hyprland** (`SUPER + M`) — conflicted with `kbMusicWs`. Use the

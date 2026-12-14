@@ -1,0 +1,15 @@
+[Unit]
+Description=Voxtype local voice dictation
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionPathExists=/usr/bin/voxtype
+
+[Service]
+ExecStart=/usr/bin/voxtype daemon
+Environment=PATH=/usr/local/bin:/usr/bin
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

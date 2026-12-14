@@ -1,0 +1,100 @@
+#!/usr/bin/python3
+"""Super+V: tap to toggle, hold to dictate and submit on release."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import uuid
+from contextlib import contextmanager
+
+HOLD_SECONDS = 0.3
+VOXTYPE = "/usr/bin/voxtype"
+RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) / "voxtype-key"
+
+
+def command(*args):
+    return subprocess.run([VOXTYPE, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@contextmanager
+def locked():
+    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    with (RUNTIME / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def read_state():
+    try:
+        return json.loads((RUNTIME / "state.json").read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_state(state):
+    (RUNTIME / "state.json").write_text(json.dumps(state))
+
+
+def press():
+    token = uuid.uuid4().hex
+    with locked():
+        status = command("status")
+        if status in {"recording", "streaming"}:
+            # A tap ending a toggle session must keep that session's submit policy.
+            command("record", "stop")
+            save_state({"mode": "ignore"})
+            return
+        if status != "idle":
+            save_state({"mode": "ignore"})
+            return
+        save_state({"mode": "pending", "token": token})
+    time.sleep(HOLD_SECONDS)
+    with locked():
+        state = read_state()
+        if state.get("mode") == "pending" and state.get("token") == token:
+            # File output prevents live typing from disrupting Hyprland's
+            # held-key tracking. Only release() types/submits this transcript.
+            transcript = RUNTIME / f"hold-{token}.txt"
+            command("record", "start", f"--file={transcript}", "--no-auto-submit")
+            save_state({"mode": "hold", "token": token, "transcript": str(transcript)})
+
+
+def release():
+    with locked():
+        state = read_state()
+        if state.get("mode") == "pending":
+            command("record", "start", "--no-auto-submit")
+        elif state.get("mode") == "hold":
+            transcript = Path(state["transcript"])
+            try:
+                # --wait reports success/empty/failure; never submit stale or
+                # incomplete text when a recording fails or hears no speech.
+                outcome = json.loads(command("record", "stop", "--wait", "--json",
+                                             "--wait-file", str(transcript)))
+                text = outcome.get("text", "").strip()
+                if outcome.get("status") == "ok" and text:
+                    time.sleep(0.3)  # Let the user release Super as well as V.
+                    lines = text.splitlines()
+                    for index, line in enumerate(lines):
+                        if index:
+                            subprocess.run(["/usr/bin/wtype", "-M", "shift", "-k", "Return", "-m", "shift"], check=True)
+                        if line:
+                            subprocess.run(["/usr/bin/wtype", "--", line], check=True)
+                    subprocess.run(["/usr/bin/wtype", "-k", "Return"], check=True)
+            finally:
+                transcript.unlink(missing_ok=True)
+                save_state({})
+            return
+        save_state({})
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["press"]:
+        press()
+    elif sys.argv[1:] == ["release"]:
+        release()
+    else:
+        sys.exit("Usage: voxtype-key press|release")
