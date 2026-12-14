@@ -3,11 +3,9 @@
 import argparse
 import fcntl
 import hashlib
-import os
 from pathlib import Path
 import platform
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import urllib.request
@@ -36,7 +34,7 @@ ARTIFACTS = {
         "b13267-vulkan", "ggml-org/llama.cpp", "b13267",
         "llama-b13267-bin-ubuntu-vulkan-x64.tar.gz",
         "b91f950c9b3329854237c8eb530081897964c5c2fad1d5fd97aad05754e1c9ea",
-        {"llama-server": "llama-server", "llama-cli": "llama-cli"},
+        {"llama-server": "llama-b13267/llama-server", "llama-cli": "llama-b13267/llama-cli"},
     ),
 }
 

@@ -1,59 +1,80 @@
 # Voice dictation
 
-Hyprome installs Voxtype 1.2.2 as a native RPM built from the checksum-pinned upstream
-AVX2 binary at image build time. It also provides `wtype` and `pipewire-alsa`. No Homebrew package
-or runtime binary download is needed.
+Voxtype records the default microphone and types the transcript in the focused
+application. It sends audio only to `http://127.0.0.1:1337/v1/audio/transcriptions`:
+llama-swap starts FastFlowLM on demand, and FastFlowLM runs `whisper-v3:turbo` on
+the AMD XDNA2 NPU. There is no cloud transcription or local CPU Whisper model.
+Qwen continues using the Vulkan GPU and is not evicted when dictating.
 
-After updating the image and applying these dotfiles, run
-`~/.local/bin/setup-voxtype` (also run by `yadm bootstrap`). This downloads the
-local Whisper `small.en` model if missing, disables legacy hyprvoice units,
-and enables the Voxtype graphical-session service.
-
-Tap **Super+V** to record, speak, then tap again to insert the completed transcript without sending.
-Alternatively, hold **Super+V** for 300 ms, then speak; releasing it inserts the completed transcript
-and presses Enter in the focused application. If already recording in toggle
-mode, the next press stops that recording without submitting. The press is
-consumed so V does not leak into the text field. Open settings with `voxtype configure` or the tray menu.
-
-Voxtype follows the system default microphone. Change inputs in audio settings.
-On Framework Laptop 13 AMD Ryzen AI 300 machines, setup installs a user-scoped
-WirePlumber rule disabling UCM for the HDA card: the stock profiles can select
-a broken digital microphone when headphones are unplugged. The analog profiles
-expose the internal mic without depending on headphone presence. Setup restarts
-WirePlumber once when the rule changes, briefly interrupting audio.
-
-This workaround follows the [Framework microphone report](https://community.frame.work/t/internal-dmic-silent-on-framework-13-amd-ryzen-ai-9-hx-370-confirmed-kernel-level-bug-filed-upstream/84983).
-To undo it, remove
-`~/.config/wireplumber/wireplumber.conf.d/51-framework-ai300-microphone.conf`
-and restart `wireplumber` with `systemctl --user restart wireplumber`.
-
-Diagnostics:
+Apply these dotfiles with yadm, then run:
 
 ```sh
-systemctl --user status voxtype
-journalctl --user -u voxtype -n 40
-voxtype status
-pactl get-default-source
+~/.local/bin/setup-local-inference
+sudo ~/.local/bin/setup-npu-memlock  # once, if the NPU memory limit is too low
+systemctl --user restart llama-swap
+~/.local/bin/setup-voxtype
+hyprctl reload
 ```
 
-Models remain under `~/.local/share/voxtype/models`; these are not tracked.
-The service uses `/usr/bin/voxtype` explicitly so a leftover trial binary in
-`~/.local/bin` cannot shadow the packaged version.
+The installer uses pinned upstream Voxtype 1.3.2 and FastFlowLM 1.0.16 binaries
+under `~/.local/share`, with explicit symlinks in `~/.local/bin`. It works on
+Fedora Atomic without waiting for a new image or layering an RPM. FastFlowLM's
+portable archive includes XRT and its XDNA plugin. The host still needs an
+XDNA2 NPU, working `amdxdna` driver and firmware 1.1.0.0 or later. This laptop
+has kernel 7.2.9, driver 0.10 and firmware 1.1.2.64.
 
-Live Whisper streaming with revision mode is now enabled: words appear at the
-cursor as you speak, and you can revise them in real-time (similar to iOS
-keyboard dictation). The streaming interval is set to 0.5 seconds for responsive
-live transcription.
+`setup-npu-memlock` changes only the invoking user's PAM limits and systemd user
+manager allowance, and raises the running manager's limit. Restart llama-swap
+afterwards so new backend processes inherit it. A shell opened before setup
+may still report the old limit; validate in a new user service:
 
-For hardware acceleration on AMD Ryzen AI 300 series:
-- **ROCm GPU acceleration (Linux):** The `whisper.cpp-amd` project provides
-  ROCm GPU acceleration for the gfx1150 iGPU, which can deliver significant
-  speedup versus CPU-only runs. See [whisper.cpp-amd](https://github.com/lemonade-sdk/whisper.cpp-amd).
-- **NPU acceleration:** AMD provides NPU acceleration for whisper.cpp, but
-  NPU support is currently Windows-only. Linux NPU support is planned. See
-  [AMD Whisper on Ryzen AI NPUs](https://www.amd.com/en/developer/resources/technical-articles/2025/unlocking-on-device-asr-with-whisper-on-ryzen-ai-npus.html).
+```sh
+systemd-run --user --wait --pipe -p LimitMEMLOCK=infinity ~/.local/bin/flm validate
+```
 
-Toggle mode inserts the completed transcript after the second tap. Hold mode
-routes output to a private runtime file so nothing is typed while the keys are
-down; on release, a successful nonempty transcript is inserted and submitted.
-Failed/empty recordings never submit.
+`setup-voxtype` downloads roughly 653 MB of Whisper model files into
+`~/.config/flm/models/Whisper-V3-Turbo-NPU2`, disables legacy hyprvoice units,
+and enables the graphical-session Voxtype service. It does not launch a
+separate FLM service: llama-swap owns startup, health checks and shutdown.
+After five minutes idle the Whisper backend unloads; the next transcription
+starts it again. The first request includes model startup time.
+
+Tap **Super+V** to record, speak, then tap again to insert text without sending.
+Hold **Super+V** for 300 ms, then speak; releasing inserts the successful,
+nonempty transcript and presses Enter. Starting hold mode writes to a private
+runtime file; no synthetic keys are sent while the shortcut is held.
+Failed or empty recordings never submit. Stopping a tap recording never
+submits. Open settings with `~/.local/bin/voxtype configure` or the tray menu.
+
+**Live words and revisions are not enabled in this path.** Voxtype 1.3.2's remote
+Whisper backend transcribes after recording stops. Its `streaming` setting is
+restricted to local backends, so setting it to true cannot provide live NPU
+transcription through HTTP. A follow-up bean records the required remote
+sliding-window streaming support in [bean nvey](.beans/hyprome-dev-dots-nvey--add-live-remote-npu-dictation-with-cursor-revision.md); that work must preserve tap-mode revisions
+and keep hold-mode typing deferred until release.
+
+Voxtype follows the system default microphone. On Framework Laptop 13 AMD
+Ryzen AI 300 machines, setup installs a user WirePlumber rule disabling UCM for
+the HDA card: the analog profiles expose the internal microphone independently
+of headphone presence. WirePlumber restarts only when this rule changes.
+See the [Framework microphone report](https://community.frame.work/t/internal-dmic-silent-on-framework-13-amd-ryzen-ai-9-hx-370-confirmed-kernel-level-bug-filed-upstream/84983).
+To undo it, remove
+`~/.config/wireplumber/wireplumber.conf.d/51-framework-ai300-microphone.conf`
+and restart WirePlumber.
+
+Diagnostics (see also [LOCAL-INFERENCE.md](LOCAL-INFERENCE.md)):
+
+```sh
+systemctl --user status voxtype llama-swap
+journalctl --user -u voxtype -u llama-swap -n 60
+~/.local/bin/voxtype status
+pactl get-default-source
+curl -fsS http://127.0.0.1:1337/v1/models
+# Exercise Voxtype -> llama-swap -> FLM using a known 16 kHz mono WAV:
+~/.local/bin/voxtype transcribe /path/to/speech.wav
+```
+
+Upstream contracts: [Voxtype remote configuration](https://github.com/peteonrails/voxtype/blob/v1.3.2/docs/CONFIGURATION.md),
+[Voxtype's local-only streaming guard](https://github.com/peteonrails/voxtype/blob/v1.3.2/src/transcribe/mod.rs),
+[FastFlowLM Linux requirements](https://fastflowlm.com/docs/install_lin/),
+[FastFlowLM CLI](https://fastflowlm.com/docs/instructions/cli/).

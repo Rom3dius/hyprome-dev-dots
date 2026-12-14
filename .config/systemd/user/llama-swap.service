@@ -9,6 +9,7 @@ ExecStart=%h/.local/bin/llama-swap -config %h/.config/llama-swap/config.yaml -li
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+LimitMEMLOCK=infinity
 
 [Install]
 WantedBy=default.target

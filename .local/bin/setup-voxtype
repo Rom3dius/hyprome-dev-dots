@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Run after the hyprome image provides the native Voxtype RPM.
+# Run after setup-local-inference has installed the user-local binaries.
 set -euo pipefail
-if [[ ! -x /usr/bin/voxtype ]]; then
-  printf '%s\n' 'Voxtype is not installed in this image yet; skipping dictation setup.'
-  exit 0
+if [[ ! -x "$HOME/.local/bin/voxtype" || ! -x "$HOME/.local/bin/flm" ]]; then
+  printf '%s\n' 'Run ~/.local/bin/setup-local-inference before setting up dictation.' >&2
+  exit 1
 fi
 
 # The old image enabled hyprvoice globally. User masks override those presets.
@@ -42,9 +42,14 @@ if [[ $(< /sys/class/dmi/id/sys_vendor) == Framework &&
   fi
 fi
 
-/usr/bin/voxtype setup --download --model small.en --no-post-install
+# Downloads weights only; llama-swap owns the FLM server lifecycle.
+"$HOME/.local/bin/flm" pull whisper-v3:turbo
 systemctl --user daemon-reload
 systemctl --user enable voxtype.service
 if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+  systemctl --user import-environment WAYLAND_DISPLAY
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE
+  fi
   systemctl --user restart voxtype.service
 fi

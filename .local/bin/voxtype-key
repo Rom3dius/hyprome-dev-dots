@@ -11,7 +11,7 @@ import uuid
 from contextlib import contextmanager
 
 HOLD_SECONDS = 0.3
-VOXTYPE = "/usr/bin/voxtype"
+VOXTYPE = str(Path.home() / ".local/bin/voxtype")
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) / "voxtype-key"
 
 
@@ -73,6 +73,7 @@ def release():
                 # --wait reports success/empty/failure; never submit stale or
                 # incomplete text when a recording fails or hears no speech.
                 outcome = json.loads(command("record", "stop", "--wait", "--json",
+                                             "--timeout", "210",
                                              "--wait-file", str(transcript)))
                 text = outcome.get("text", "").strip()
                 if outcome.get("status") == "ok" and text:

@@ -2,12 +2,14 @@
 Description=Voxtype local voice dictation
 PartOf=graphical-session.target
 After=graphical-session.target pipewire.service
+Wants=llama-swap.service
+After=llama-swap.service
 ConditionEnvironment=WAYLAND_DISPLAY
-ConditionPathExists=/usr/bin/voxtype
+ConditionPathExists=%h/.local/bin/voxtype
 
 [Service]
-ExecStart=/usr/bin/voxtype daemon
-Environment=PATH=/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/voxtype daemon
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 Restart=on-failure
 RestartSec=3
 

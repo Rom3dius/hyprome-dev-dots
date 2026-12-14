@@ -14,3 +14,23 @@ models:
       --cache-type-k q4_0
       --cache-type-v q4_0
     aliases: [qwen-agentworld, agentworld]
+  "whisper-v3:turbo":
+    cmd: >-
+      "${env.HOME}/.local/bin/flm" serve
+      --asr whisper-v3:turbo
+      --host 127.0.0.1 --port ${PORT}
+    checkEndpoint: /health
+    useModelName: "whisper-v3:turbo"
+    concurrencyLimit: 1
+    ttl: 300
+
+# Chat uses Vulkan; speech uses the NPU. Dictation must not evict an agent's LLM.
+routing:
+  router:
+    use: group
+    settings:
+      groups:
+        local:
+          members: [qwen-agentworld-35b, "whisper-v3:turbo"]
+          swap: false
+          exclusive: false

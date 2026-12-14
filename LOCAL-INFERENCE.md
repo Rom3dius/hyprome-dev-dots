@@ -35,3 +35,11 @@ journalctl --user -u llama-swap -n 50
 Upstream references: [llama-swap configuration](https://github.com/mostlygeek/llama-swap/blob/v282/docs/config.example.yaml),
 [FastFlowLM Linux installation](https://fastflowlm.com/docs/install_lin/),
 [Voxtype remote backend](https://github.com/peteonrails/voxtype/blob/v1.3.2/docs/CONFIGURATION.md).
+
+Speech uses model ID `whisper-v3:turbo` on the same proxy, via
+`POST /v1/audio/transcriptions`. The proxy spawns `flm serve --asr
+whisper-v3:turbo` on an assigned loopback port and checks `/health`. Qwen and
+Whisper share a group with swapping disabled, so speech leaves the chat model
+running. Whisper requests are serialized, the cold-start health timeout is
+180 seconds, and its idle TTL is 300 seconds. See [DICTATION.md](DICTATION.md)
+for host NPU setup, shortcut behavior and the current live-streaming limitation.

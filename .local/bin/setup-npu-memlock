@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run once with sudo. Raise only the invoking user's NPU memory-lock allowance.
+set -euo pipefail
+if [[ $EUID != 0 || -z ${SUDO_USER:-} || ${SUDO_UID:-0} == 0 ]]; then
+  echo 'Usage: sudo ~/.local/bin/setup-npu-memlock' >&2
+  exit 1
+fi
+# SUDO_USER comes from sudo; restrict it further before writing config syntax.
+if [[ ! $SUDO_USER =~ ^[a-z_][a-z0-9_-]*[$]?$ || ! $SUDO_UID =~ ^[0-9]+$ ]]; then
+  echo 'Unsupported user name or UID' >&2
+  exit 1
+fi
+unit="user@${SUDO_UID}.service"
+mkdir -p /etc/security/limits.d "/etc/systemd/system/${unit}.d"
+printf '%s soft memlock unlimited\n%s hard memlock unlimited\n' "$SUDO_USER" "$SUDO_USER" \
+  > "/etc/security/limits.d/60-local-inference-${SUDO_UID}.conf"
+printf '[Service]\nLimitMEMLOCK=infinity\n' \
+  > "/etc/systemd/system/${unit}.d/60-local-inference-memlock.conf"
+systemctl daemon-reload
+# Apply to the existing user manager so new user services work without logout.
+manager_pid=$(systemctl show "$unit" -p MainPID --value)
+if [[ $manager_pid =~ ^[0-9]+$ && $manager_pid -gt 0 ]]; then
+  prlimit --pid "$manager_pid" --memlock=unlimited:unlimited
+fi
+echo "NPU memlock allowance configured for $SUDO_USER; restart llama-swap.service."

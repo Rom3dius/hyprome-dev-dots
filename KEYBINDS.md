@@ -126,7 +126,8 @@ almost exactly (same `wpctl`/`brightnessctl` commands).
 | Hold `SUPER + V` | After 300 ms, record until release, then transcribe and press Enter |
 
 Settings: `voxtype configure`, or Settings from the tray menu. Transcription
-runs locally with Whisper `small.en` and follows the default audio input.
+runs locally through llama-swap and FastFlowLM's NPU Whisper `whisper-v3:turbo`
+and follows the default audio input. Text appears after recording stops.
 Tap mode inserts text for review. Hold mode submits with Enter in the focused application.
 See [DICTATION.md](DICTATION.md) for setup and audio troubleshooting.
 

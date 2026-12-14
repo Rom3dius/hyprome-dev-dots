@@ -9,13 +9,13 @@ max_duration_secs = 120
 [audio.feedback]
 enabled = true
 [whisper]
-model = "small.en"
+mode = "remote"
+remote_endpoint = "http://127.0.0.1:1337"
+remote_model = "whisper-v3:turbo"
+remote_timeout_secs = 180
 language = "en"
-streaming = true
-threads = 8
-[streaming]
-interval_secs = 0.5
-revision_mode = true
+# Upstream Voxtype only supports live cursor streaming with local backends.
+streaming = false
 [output]
 mode = "type"
 fallback_to_clipboard = true
@@ -25,6 +25,6 @@ shift_enter_newlines = true
 pre_type_delay_ms = 300
 [tray]
 enabled = true
-# The CPU package uses the tray and audio cues instead of an OSD frontend.
+# Use the tray and audio cues instead of an OSD frontend.
 [osd]
 enabled = false
