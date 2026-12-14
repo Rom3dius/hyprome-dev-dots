@@ -127,7 +127,8 @@ almost exactly (same `wpctl`/`brightnessctl` commands).
 
 Settings: `voxtype configure`, or Settings from the tray menu. Transcription
 runs locally through llama-swap and FastFlowLM's NPU Whisper `whisper-v3:turbo`
-and follows the default audio input. Text appears after recording stops.
+and follows the default audio input. Tap mode types live and revises words;
+hold mode inserts the final transcript on release.
 Tap mode inserts text for review. Hold mode submits with Enter in the focused application.
 See [DICTATION.md](DICTATION.md) for setup and audio troubleshooting.
 

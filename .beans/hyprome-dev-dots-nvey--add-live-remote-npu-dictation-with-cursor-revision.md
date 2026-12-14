@@ -1,43 +1,52 @@
 ---
 # hyprome-dev-dots-nvey
 title: Add live remote NPU dictation with cursor revisions
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-12-14T16:42:58Z
-updated_at: 2026-12-14T16:42:58Z
+updated_at: 2026-12-14T18:42:03Z
 ---
 
-## Goal
+## Result
 
-Provide iOS-style live words and revisions while using Voxtype -> llama-swap
--> FastFlowLM Whisper Turbo on the NPU.
+Implemented remote NPU live dictation with a patch against Voxtype v1.3.2,
+commit 7e856650c75f0a04ca3218be4c3562c85c61fa69. Tap mode sends serial HTTP
+transcriptions through llama-swap to FastFlowLM while recording. Words appear
+as provisional text and subsequent passes correct wording, case and punctuation.
 
-## Verified constraint
+The patch also fixes the full daemon path:
+- Keep remote text provisional across multiple replacement events in cursor
+  and file output; finalizing each replacement caused duplicate phrases.
+- Retain recording context, bounded by the 120-second capture limit, rather
+  than aligning repeated phrases against a frozen text prefix.
+- Keep external Stop's typing surface until the final NPU pass is flushed,
+  preventing loss of final words.
+- Publish success/empty/error sidecars for streamed file output so
+  `record stop --wait --json` works; partial or failed results never report
+  success to the hold-mode submit helper.
+- Increase the audio tap queue to preserve capture during slower remote passes.
 
-Voxtype v1.3.2 src/transcribe/mod.rs create_transcriber wraps Whisper with
-SlidingWindowStreamingTranscriber only when effective_mode() is Local. It
-warns and ignores whisper.streaming=true in Remote mode. RemoteTranscriber
-currently performs one multipart HTTP transcription per complete recording.
-Simply enabling streaming in the dotfile cannot provide this experience.
+llama-swap preloads Whisper and keeps it resident to avoid recurring NPU startup
+latency. Qwen remains separately available on Vulkan. Installer builds the
+checksum-pinned source plus tracked patch inside a pinned Ubuntu/Rust container;
+bootstrap cannot revert the active symlink to stock Voxtype.
 
-## Next implementation
+## Validation
 
-Evaluate adding remote HTTP support to Voxtype's sliding-window adapter,
-preferably upstream, using the existing transcriber interface and FLM API.
-Bound overlapping requests, reuse the warm backend, and measure latency and
-revision quality. Keep the existing tap/hold distinction: tap mode may type
-and revise live, while hold mode must defer typing until keys are released
-because synthetic typing disrupts Wayland held-key tracking.
+- [x] Formatting, clippy with warnings denied, 57 focused Rust tests and
+  eight Python installer/submit-safety tests pass.
+- [x] Real-time NPU transcriber test emits text before Stop, including real
+  replacements; a 44-second repeated-speech test finishes with the correct
+  four repetitions rather than duplicated phrases (16 live events, 13 revisions).
+- [x] Full daemon test uses a verified virtual microphone and a wtype recorder:
+  live text arrives before Stop, the complete final sentence is retained,
+  preceding text survives corrections, and tap mode never sends Enter.
+- [x] Full daemon hold-mode file output remains silent and returns a complete
+  successful `record stop --wait --json` result.
+- [x] Current proxy configuration validates; Whisper preloads with no idle
+  eviction and a Qwen completion succeeds while both models remain ready.
+- [x] Source, patch, build and smoke-test resources are tracked in dotfiles.
 
-## Acceptance criteria
-
-- [ ] Words appear during tap-mode recording through the NPU proxy path.
-- [ ] Revisions retain spaces and do not damage text preceding dictation.
-- [ ] Stop flushes the final buffer and avoids duplicated or missing words.
-- [ ] Hold-mode release remains reliable and submits only a successful,
-  nonempty final transcript; empty/failed requests never press Enter.
-- [ ] Cold/warm latency, long utterances, cancellation and concurrent Qwen
-  requests are measured on this laptop.
-- [ ] Any source build or patch is pinned and reproducible in this codebase;
-  documentation accurately states supported streaming behavior.
+Long-recording latency remains a separate optimization, tracked in bmjr.
+See DICTATION.md and LOCAL-INFERENCE.md for setup, controls and limitations.

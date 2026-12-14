@@ -10,12 +10,23 @@ max_duration_secs = 120
 enabled = true
 [whisper]
 mode = "remote"
+model = "whisper-v3:turbo"
 remote_endpoint = "http://127.0.0.1:1337"
 remote_model = "whisper-v3:turbo"
 remote_timeout_secs = 180
 language = "en"
-# Upstream Voxtype only supports live cursor streaming with local backends.
-streaming = false
+# The pinned Hyprome patch adds the sliding-window wrapper to remote mode.
+on_demand_loading = false
+streaming = true
+[streaming]
+interval_secs = 0.8
+max_buffer_secs = 120.0
+min_audio_secs = 1.0
+type_partials = true
+revision_mode = true
+[streaming_recovery]
+enabled = true
+stop_timeout_secs = 120
 [output]
 mode = "type"
 fallback_to_clipboard = true

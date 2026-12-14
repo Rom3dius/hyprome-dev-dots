@@ -1,6 +1,9 @@
 # Native Vulkan chat serving. No distrobox or Homebrew libraries required.
 # ${env.HOME} and ${PORT} are expanded by llama-swap, not a shell.
 healthCheckTimeout: 180
+hooks:
+  on_startup:
+    preload: ["whisper-v3:turbo"]
 models:
   qwen-agentworld-35b:
     cmd: >-
@@ -22,7 +25,8 @@ models:
     checkEndpoint: /health
     useModelName: "whisper-v3:turbo"
     concurrencyLimit: 1
-    ttl: 300
+    # Keep speech ready: cold model startup otherwise hides the first words.
+    ttl: 0
 
 # Chat uses Vulkan; speech uses the NPU. Dictation must not evict an agent's LLM.
 routing:

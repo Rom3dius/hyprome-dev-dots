@@ -1,0 +1,517 @@
+diff --git a/docs/CONFIGURATION.md b/docs/CONFIGURATION.md
+index 8ff9780..c3596fb 100644
+--- a/docs/CONFIGURATION.md
++++ b/docs/CONFIGURATION.md
+@@ -6105,3 +6105,21 @@ incompatible hints fail without modifying the file. Model paths are preserved
+ literally and resolved like the worker: an existing current-directory path wins,
+ otherwise the models directory is searched. Existing `config set` contracts are
+ unchanged.
++
++
++### Remote Whisper live revisions (Hyprome patch)
++
++With `[whisper] mode = "remote"`, enable `streaming = true` and
++`on_demand_loading = false`. The sliding-window engine sends serial HTTP
++transcriptions while recording, rather than
++requiring an SSE-capable server. `[streaming] revision_mode = true` types
++partial words and corrects them on subsequent passes. Inference slower than
++the interval increases latency without creating concurrent requests. File
++output stays silent until stop; errors use the existing streaming recovery.
++Use toggle activation for live cursor output on Wayland.
++
++Remote revision mode retains the recording's full audio and text until stop,
++bounded by audio.max_duration_secs. This lets later passes correct earlier
++words and avoids duplicate phrases caused by aligning repeated text against
++a frozen prefix. Servers must support audio longer than 30 seconds (FLM does).
++Longer recordings increase per-pass inference time.
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 776c6db..c4cd7cb 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -2784,3 +2784,21 @@ We want to hear from you! Voxtype is a young project and your feedback helps mak
+ 
+ - **Something not working?** If Voxtype doesn't install cleanly, doesn't work on your system, or is buggy in any way, please [open an issue](https://github.com/peteonrails/voxtype/issues). I actively monitor and respond to issues.
+ - **Like Voxtype?** I don't accept donations, but if you find it useful, a star on the [GitHub repository](https://github.com/peteonrails/voxtype) would mean a lot!
++
++
++### Remote Whisper live revisions (Hyprome patch)
++
++With `[whisper] mode = "remote"`, enable `streaming = true` and
++`on_demand_loading = false`. The sliding-window engine sends serial HTTP
++transcriptions while recording, rather than
++requiring an SSE-capable server. `[streaming] revision_mode = true` types
++partial words and corrects them on subsequent passes. Inference slower than
++the interval increases latency without creating concurrent requests. File
++output stays silent until stop; errors use the existing streaming recovery.
++Use toggle activation for live cursor output on Wayland.
++
++Remote revision mode retains the recording's full audio and text until stop,
++bounded by audio.max_duration_secs. This lets later passes correct earlier
++words and avoids duplicate phrases caused by aligning repeated text against
++a frozen prefix. Servers must support audio longer than 30 seconds (FLM does).
++Longer recordings increase per-pass inference time.
+diff --git a/docs/USER_MANUAL.md b/docs/USER_MANUAL.md
+index 38f35ac..a536d05 100644
+--- a/docs/USER_MANUAL.md
++++ b/docs/USER_MANUAL.md
+@@ -3582,3 +3582,21 @@ leaves configuration unchanged. Restart separately when ready to apply it.
+ Other engine catalogs remain browsable, but this local hotfix only adds
+ cross-engine activation for generic GGUF. Existing configured-engine Use and
+ terminal configuration retain their RC2 behavior.
++
++
++### Remote Whisper live revisions (Hyprome patch)
++
++With `[whisper] mode = "remote"`, enable `streaming = true` and
++`on_demand_loading = false`. The sliding-window engine sends serial HTTP
++transcriptions while recording, rather than
++requiring an SSE-capable server. `[streaming] revision_mode = true` types
++partial words and corrects them on subsequent passes. Inference slower than
++the interval increases latency without creating concurrent requests. File
++output stays silent until stop; errors use the existing streaming recovery.
++Use toggle activation for live cursor output on Wayland.
++
++Remote revision mode retains the recording's full audio and text until stop,
++bounded by audio.max_duration_secs. This lets later passes correct earlier
++words and avoids duplicate phrases caused by aligning repeated text against
++a frozen prefix. Servers must support audio longer than 30 seconds (FLM does).
++Longer recordings increase per-pass inference time.
+diff --git a/src/config/root.rs b/src/config/root.rs
+index b7d5cb6..e119609 100644
+--- a/src/config/root.rs
++++ b/src/config/root.rs
+@@ -821,6 +821,10 @@ impl Config {
+     /// silently do nothing.
+     pub fn streaming_enabled(&self) -> bool {
+         match self.engine {
++            TranscriptionEngine::Whisper => {
++                self.whisper.streaming
++                    && self.whisper.effective_mode() != crate::config::WhisperMode::Cli
++            }
+             TranscriptionEngine::Parakeet => self.parakeet.as_ref().is_some_and(|p| p.streaming),
+             TranscriptionEngine::Soniox => self
+                 .soniox
+@@ -1090,8 +1094,14 @@ mod tests {
+     /// positive tells someone their working config is broken.
+     #[test]
+     fn streaming_enabled_tracks_the_engine_that_will_actually_run() {
+-        // Whisper has no streaming pipeline.
++        // Whisper streams only when opted in and using a supported backend.
+         assert!(!Config::default().streaming_enabled());
++        let mut whisper = Config::default();
++        whisper.whisper.streaming = true;
++        whisper.whisper.mode = Some(crate::config::WhisperMode::Remote);
++        assert!(whisper.streaming_enabled());
++        whisper.whisper.mode = Some(crate::config::WhisperMode::Cli);
++        assert!(!whisper.streaming_enabled());
+ 
+         // Soniox streams by default, but the async API is batch: it uploads a
+         // finished recording and polls, so the completed-transcript hooks do
+diff --git a/src/daemon.rs b/src/daemon.rs
+index 617a5e8..5c1dcec 100644
+--- a/src/daemon.rs
++++ b/src/daemon.rs
+@@ -377,10 +377,10 @@ pub const START_REQUEST_FILE: &str = "start_requested";
+ /// is dropped by `try_send` and never reaches the transcript. Chunk size is
+ /// set by the audio backend, not by us: through PipeWire's ALSA plugin a
+ /// chunk can be ~2-3 ms, so the previous 64 held only ~0.15 s against a
+-/// ~0.6 s Whisper pass. 8192 chunks is ~20 s at that size (more with larger
+-/// chunks), a few MB at most, and recordings are capped by
++/// ~0.6 s Whisper pass. 65536 chunks also cover a slow remote pass over a
++/// full two-minute recording. Audio memory is a few MB and is capped by
+ /// `max_duration_secs` anyway.
+-const STREAMING_TAP_CAPACITY: usize = 8192;
++const STREAMING_TAP_CAPACITY: usize = 65536;
+ 
+ /// Wall-clock nanoseconds, the content of the `cancel` and
+ /// [`START_REQUEST_FILE`] triggers. Both are written by separate CLI
+@@ -981,6 +981,23 @@ pub fn result_sidecar_path(transcript: &std::path::Path) -> std::path::PathBuf {
+     std::path::PathBuf::from(sidecar)
+ }
+ 
++fn streaming_file_outcome(
++    text: &str,
++    delivery: &FileDelivery,
++    failure: Option<&str>,
++) -> TranscriptOutcome {
++    if let Some(error) = failure {
++        return TranscriptOutcome::error(error);
++    }
++    match delivery {
++        FileDelivery::Written if text.trim().is_empty() => TranscriptOutcome::empty(),
++        FileDelivery::Written => TranscriptOutcome::ok(text.chars().count()),
++        FileDelivery::FellBack(error) | FileDelivery::Lost(error) => {
++            TranscriptOutcome::error(error)
++        }
++    }
++}
++
+ /// Publish `outcome` beside `transcript`, atomically and last.
+ ///
+ /// Written after the transcript itself so a client that sees the sidecar can
+@@ -2477,8 +2494,14 @@ impl Daemon {
+         self.end_external_session(state.is_recording()).await;
+ 
+         if state.is_streaming() {
+-            tracing::info!("Stopping streaming session; closing capture and disowning output");
+-            self.request_streaming_stop(audio_capture, streaming_chain, true)
++            // A remote pass can still contain the final words after Stop.
++            // Keep its draft surface until the stream has flushed. File
++            // output remains private via the event pump's file-mode branch.
++            let disown_output = !(self.config.engine
++                == crate::config::TranscriptionEngine::Whisper
++                && self.config.whisper.effective_mode() == crate::config::WhisperMode::Remote);
++            tracing::info!("Stopping streaming capture; disown_output={disown_output}");
++            self.request_streaming_stop(audio_capture, streaming_chain, disown_output)
+                 .await;
+         } else if let State::Recording { model_override, .. } = &*state {
+             let model_override = model_override.clone();
+@@ -2751,9 +2774,12 @@ impl Daemon {
+                 return;
+             }
+         }
+-        if let Some(Some(error)) = failure {
++        if let Some(Some(error)) = failure.as_ref() {
+             self.history_note(|pending| {
+-                pending.outcome(crate::history::Outcome::TranscriptionFailed, Some(error))
++                pending.outcome(
++                    crate::history::Outcome::TranscriptionFailed,
++                    Some(error.clone()),
++                )
+             });
+             self.publish_osd_outcome(osd::session::OutcomeKind::Error, 0);
+         }
+@@ -2789,6 +2815,17 @@ impl Daemon {
+             self.history_note(|p| p.texts(&raw_text, &final_text));
+ 
+             let delivery = self.deliver_file_output(&output_path, &final_text).await;
++            // Streaming must publish the same completion protocol as batch
++            // file output. Otherwise --wait reports empty and hold mode
++            // discards a correctly written transcript. Failed streams must
++            // never report a partial file as safe to auto-submit.
++            let failure_message = failure
++                .as_ref()
++                .map(|error| error.as_deref().unwrap_or("Streaming transcription failed"));
++            write_result_sidecar(
++                &output_path,
++                &streaming_file_outcome(&final_text, &delivery, failure_message),
++            );
+             {
+                 let (fell_back, error) = match &delivery {
+                     FileDelivery::Written => (false, None),
+@@ -7839,7 +7876,21 @@ impl Daemon {
+                         }
+                         Some(StreamingEvent::Replace { backspace, text, .. }) => {
+                             if let Some(s) = streaming_session.as_mut() {
+-                                if file_output {
++                                let provisional = self.config.engine == crate::config::TranscriptionEngine::Whisper
++                                    && self.config.whisper.effective_mode() == crate::config::WhisperMode::Remote;
++                                if provisional && (file_output || streaming_chain.is_none()) {
++                                    s.replace_partial_silent(backspace, &text);
++                                } else if provisional {
++                                    if let Some(chain) = streaming_chain.as_ref() {
++                                        if let Err(e) = s.replace_partial_delta(
++                                            chain, backspace, &text,
++                                            self.config.output.pre_output_command.as_deref(),
++                                            self.config.output.post_output_command.as_deref(),
++                                        ).await {
++                                            tracing::error!("Streaming draft revision failed: {}", e);
++                                        }
++                                    }
++                                } else if file_output {
+                                     // Raw on purpose — see the Final arm.
+                                     s.replace_and_commit_silent(backspace, &text);
+                                 } else if let Some(chain) = streaming_chain.as_ref() {
+@@ -8305,6 +8356,41 @@ while True:
+         println!("BACKEND_HINT_PASS: real daemon construction + GGUF client/protocol, resident/on-demand, in-flight immutable; fixture worker, not inference");
+     }
+ 
++    #[test]
++    fn streaming_file_wait_outcome_rejects_partial_or_failed_delivery() {
++        assert_eq!(
++            streaming_file_outcome("hello", &FileDelivery::Written, None),
++            TranscriptOutcome::ok(5)
++        );
++        assert_eq!(
++            streaming_file_outcome(" ", &FileDelivery::Written, None),
++            TranscriptOutcome::empty()
++        );
++        for delivery in [
++            FileDelivery::Written,
++            FileDelivery::Lost("disk error".into()),
++            FileDelivery::FellBack("clipboard fallback".into()),
++        ] {
++            assert_eq!(
++                streaming_file_outcome("partial text", &delivery, Some("request failed")).status,
++                "error"
++            );
++        }
++        assert_eq!(
++            streaming_file_outcome("hello", &FileDelivery::Lost("disk error".into()), None).status,
++            "error"
++        );
++        assert_eq!(
++            streaming_file_outcome(
++                "hello",
++                &FileDelivery::FellBack("clipboard fallback".into()),
++                None
++            )
++            .status,
++            "error"
++        );
++    }
++
+     #[test]
+     fn tray_language_is_deferred_and_rebuilds_cached_runtime_only_at_idle() {
+         let dir = tempfile::tempdir().unwrap();
+diff --git a/src/output/streaming.rs b/src/output/streaming.rs
+index 25a6228..58afa37 100644
+--- a/src/output/streaming.rs
++++ b/src/output/streaming.rs
+@@ -227,6 +227,49 @@ impl StreamingSession {
+         self.partial.push_str(new_partial);
+     }
+ 
++    /// Revise a draft without finalizing it: later remote passes may still
++    /// correct any of this recording's text.
++    pub async fn replace_partial_delta(
++        &mut self,
++        chain: &[Box<dyn TextOutput>],
++        backspace: usize,
++        text: &str,
++        pre_output_command: Option<&str>,
++        post_output_command: Option<&str>,
++    ) -> Result<(), OutputError> {
++        let n = backspace
++            .min(self.partial.chars().count())
++            .min(self.typed_chars);
++        if n > 0 {
++            if emit_backspaces(n).await != n {
++                return Err(OutputError::InjectionFailed(
++                    "Cannot revise provisional text".into(),
++                ));
++            }
++            self.revise_history_raw(n);
++            self.partial = self
++                .partial
++                .chars()
++                .take(self.partial.chars().count() - n)
++                .collect();
++            self.typed_chars -= n;
++        }
++        self.type_partial_delta(chain, text.into(), pre_output_command, post_output_command)
++            .await
++    }
++
++    /// File mode performs the same revision in memory without typing.
++    pub fn replace_partial_silent(&mut self, backspace: usize, text: &str) {
++        let n = backspace.min(self.partial.chars().count());
++        self.revise_history_raw(n);
++        self.partial = self
++            .partial
++            .chars()
++            .take(self.partial.chars().count() - n)
++            .collect();
++        self.observe_partial_delta(text);
++    }
++
+     /// Current partial buffer.
+     pub fn partial(&self) -> &str {
+         &self.partial
+@@ -672,6 +715,42 @@ mod tests {
+         vec![Box::new(Wrap(out))]
+     }
+ 
++    #[tokio::test]
++    async fn repeated_remote_revisions_stay_provisional_until_stop() {
++        let out = std::sync::Arc::new(RecordingOutput::new());
++        let chain = chain_with(out);
++        let mut session = StreamingSession::new();
++        session
++            .type_partial_delta(&chain, "turn on the lamp".into(), None, None)
++            .await
++            .unwrap();
++        session
++            .replace_partial_delta(&chain, 5, " light", None, None)
++            .await
++            .unwrap();
++        session
++            .replace_partial_delta(&chain, 6, " desk lamp", None, None)
++            .await
++            .unwrap();
++        assert_eq!(session.partial(), "turn on the desk lamp");
++        assert_eq!(session.finalized_text(), "");
++        assert_eq!(
++            session.typed_chars(),
++            "turn on the desk lamp".chars().count()
++        );
++    }
++
++    #[test]
++    fn repeated_remote_file_revisions_remain_silent_and_complete() {
++        let mut session = StreamingSession::new();
++        session.observe_partial_delta("turn on the lamp");
++        session.replace_partial_silent(5, " light");
++        session.replace_partial_silent(6, " desk lamp");
++        assert_eq!(session.partial(), "turn on the desk lamp");
++        assert_eq!(session.finalized_text(), "");
++        assert_eq!(session.typed_chars(), 0);
++    }
++
+     #[tokio::test]
+     async fn commits_segment_and_tracks_typed_chars() {
+         let rec = std::sync::Arc::new(RecordingOutput::new());
+diff --git a/src/transcribe/mod.rs b/src/transcribe/mod.rs
+index bf6dea7..6ef50f7 100644
+--- a/src/transcribe/mod.rs
++++ b/src/transcribe/mod.rs
+@@ -246,9 +246,9 @@ pub fn create_transcriber(config: &Config) -> Result<Box<dyn Transcriber>, Trans
+         TranscriptionEngine::Whisper => {
+             let transcriber = create_whisper_transcriber(&config.whisper)?;
+             if config.whisper.streaming {
+-                if config.whisper.effective_mode() != WhisperMode::Local {
++                if config.whisper.effective_mode() == WhisperMode::Cli {
+                     tracing::warn!(
+-                        "[whisper] streaming requires mode = \"local\"; ignoring streaming"
++                        "[whisper] streaming requires mode = \"local\" or \"remote\"; ignoring streaming"
+                     );
+                     Ok(transcriber)
+                 } else {
+@@ -483,6 +483,8 @@ fn sliding_window_config(
+         partial_min_words: resolved.partial_min_words,
+         type_partials: resolved.type_partials,
+         revision_mode: resolved.revision_mode,
++        full_context_revisions: config.engine == TranscriptionEngine::Whisper
++            && config.whisper.effective_mode() == WhisperMode::Remote,
+     }
+ }
+ 
+@@ -616,6 +618,22 @@ mod tests {
+         assert!(capture.text().contains(text), "{}", capture.text());
+     }
+ 
++    #[test]
++    fn remote_whisper_streaming_factory_exposes_live_events() {
++        let mut config = Config::default();
++        config.whisper.mode = Some(WhisperMode::Remote);
++        config.whisper.remote_endpoint = Some("http://127.0.0.1:1337".into());
++        config.whisper.remote_model = Some("whisper-v3:turbo".into());
++        config.whisper.streaming = true;
++        let transcriber = create_transcriber(&config).expect("remote setup needs no local model");
++        assert!(transcriber.as_streaming().is_some());
++        config.whisper.streaming = false;
++        assert!(create_transcriber(&config)
++            .unwrap()
++            .as_streaming()
++            .is_none());
++    }
++
+     #[test]
+     fn gguf_is_chosen_by_extension_in_any_case() {
+         assert!(is_gguf_model("parakeet-tdt-0.6b-v3-F16.gguf"));
+diff --git a/src/transcribe/sliding_window.rs b/src/transcribe/sliding_window.rs
+index 593a83c..effb03d 100644
+--- a/src/transcribe/sliding_window.rs
++++ b/src/transcribe/sliding_window.rs
+@@ -201,6 +201,9 @@ pub struct SlidingWindowConfig {
+     /// word. See the module doc's "Revision mode" section. Default false
+     /// keeps the conservative wait-for-agreement behavior.
+     pub revision_mode: bool,
++    /// Remote revision sessions retain the recording's full context. The
++    /// daemon bounds capture duration; the server handles long audio.
++    pub full_context_revisions: bool,
+ }
+ 
+ impl Default for SlidingWindowConfig {
+@@ -220,6 +223,7 @@ impl Default for SlidingWindowConfig {
+             partial_min_words: 1,
+             type_partials: true,
+             revision_mode: false,
++            full_context_revisions: false,
+         }
+     }
+ }
+@@ -488,6 +492,9 @@ impl Session {
+     /// Append audio and trim once past `max_buffer_s` (enters sliding mode).
+     fn feed(&mut self, samples: &[f32]) {
+         self.buffer.extend_from_slice(samples);
++        if self.config.revision_mode && self.config.full_context_revisions {
++            return;
++        }
+ 
+         let max_samples = (self.config.max_buffer_s * self.config.sample_rate as f32) as usize;
+         let mut dropped = 0usize;
+@@ -701,6 +708,9 @@ impl Session {
+     /// `final_flush` since both need the same computation, just against a
+     /// different `curr`.
+     fn revision_new_tail(&self, curr: &str) -> Option<Vec<String>> {
++        if self.config.full_context_revisions {
++            return Some(curr.split_whitespace().map(str::to_owned).collect());
++        }
+         // Both modes diff against *text*, not a raw word-count index.
+         // Growing mode used to slice `curr_words[confirmed_words.len()..]`
+         // directly, assuming curr_words[..confirmed_words.len()] always
+@@ -731,7 +741,14 @@ impl Session {
+     /// end into `full_text_parts`, where it's confirmed and can never be
+     /// revised again. See the module doc's "Revision mode" section.
+     fn reconcile_revision(&mut self, new_tail_words: Vec<String>) -> Option<Delta> {
+-        let agree_n = common_prefix_len(&self.provisional_words, &new_tail_words);
++        // Revisions must also repair case and punctuation. The conservative
++        // stability helper intentionally ignores those differences.
++        let agree_n = self
++            .provisional_words
++            .iter()
++            .zip(&new_tail_words)
++            .take_while(|(old, new)| old == new)
++            .count();
+         // Whether there's confirmed text before the whole provisional
+         // block — only matters when agree_n == 0; typed_len_from/
+         // format_typed already account for agree_n > 0 themselves (an
+@@ -771,7 +788,8 @@ impl Session {
+         // end into permanently-confirmed text. Pure bookkeeping: this
+         // content is already correctly on screen as part of the delta
+         // just computed above, so no additional typing is needed for it.
+-        if self.provisional_words.len() > REVISION_LAG_WORDS {
++        if !self.config.full_context_revisions && self.provisional_words.len() > REVISION_LAG_WORDS
++        {
+             let confirm_upto = self.provisional_words.len() - REVISION_LAG_WORDS;
+             let newly_confirmed: Vec<String> =
+                 self.provisional_words.drain(..confirm_upto).collect();
+@@ -1335,6 +1353,29 @@ mod tests {
+         assert_eq!(session.provisional_words, words("hello world"));
+     }
+ 
++    #[test]
++    fn remote_revisions_correct_earlier_words_without_repeating_phrases() {
++        let mut session = revision_session();
++        session.config.full_context_revisions = true;
++        let first = "And so my fellow Americans ask what your country can do.";
++        session.reconcile_revision(words(first));
++        assert!(session.confirmed_words.is_empty());
++        let corrected = "And so, my fellow Americans ask what your country can do for you.";
++        let tail = session.revision_new_tail(corrected).unwrap();
++        assert_eq!(tail, words(corrected));
++        let Some(Delta::Replace { backspace, text }) = session.reconcile_revision(tail) else {
++            panic!("the early punctuation must remain revisable");
++        };
++        let mut displayed = first.to_string();
++        displayed.truncate(displayed.len() - backspace);
++        displayed.push_str(&text);
++        assert_eq!(displayed, corrected);
++        session.config.max_buffer_s = 0.01;
++        session.feed(&vec![0.1; 16_000]);
++        assert_eq!(session.buffer.len(), 16_000);
++        assert!(!session.sliding);
++    }
++
+     #[test]
+     fn reconcile_revision_no_change_emits_nothing() {
+         let mut session = revision_session();
+@@ -1529,6 +1570,7 @@ mod tests {
+             partial_min_words: 1,
+             type_partials: true,
+             revision_mode: false,
++            full_context_revisions: false,
+         }
+     }
+ 

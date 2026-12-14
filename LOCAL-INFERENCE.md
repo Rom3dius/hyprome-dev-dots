@@ -8,7 +8,10 @@ reuse the verified version. It needs Python 3.12+ and Linux x86-64 with AVX2.
 No RPM layering, Homebrew runtime, or distrobox is required.
 
 Pinned versions: llama-swap v282, llama.cpp b13267 (Vulkan), Voxtype 1.3.2
-(AVX2), and FastFlowLM 1.0.16 (portable XRT build with audio). SHA256 digests
+(container-built remote-streaming patch), and FastFlowLM 1.0.16 (portable XRT
+build with audio). The first Voxtype build requires Podman or Docker; its
+source commit, archive SHA256, Rust toolchain and Ubuntu image are pinned.
+Other binary SHA256 digests
 come from each upstream GitHub release asset. Bump versions and digests together
 in `install-local-inference`. Existing regular binaries are preserved as
 `*.pre-local-inference` before replacement; binaries and model weights are never
@@ -41,5 +44,6 @@ Speech uses model ID `whisper-v3:turbo` on the same proxy, via
 whisper-v3:turbo` on an assigned loopback port and checks `/health`. Qwen and
 Whisper share a group with swapping disabled, so speech leaves the chat model
 running. Whisper requests are serialized, the cold-start health timeout is
-180 seconds, and its idle TTL is 300 seconds. See [DICTATION.md](DICTATION.md)
-for host NPU setup, shortcut behavior and the current live-streaming limitation.
+180 seconds. Whisper is preloaded and has no idle eviction so live dictation
+can start promptly; llama-swap still owns its process lifecycle. See [DICTATION.md](DICTATION.md)
+for host NPU setup, shortcut behavior and the remote-streaming build.

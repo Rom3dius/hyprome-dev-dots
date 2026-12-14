@@ -1,0 +1,103 @@
+#!/usr/bin/python3
+"""Build the pinned Voxtype remote-streaming patch in an Ubuntu container."""
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+COMMIT = "7e856650c75f0a04ca3218be4c3562c85c61fa69"
+SOURCE_SHA256 = "54b199fa18cc83dc18c4247cd3a29c24f813f128c51abc63e88f308263a497c5"
+HOME = Path.home()
+RESOURCES = Path(__file__).resolve().parents[1] / "share/local-inference/voxtype-streaming"
+
+
+def main():
+    inputs = [RESOURCES / name for name in (
+        "Dockerfile", "remote-streaming.patch", "remote_streaming_smoke.rs")]
+    fingerprint = hashlib.sha256(COMMIT.encode() + b"".join(p.read_bytes() for p in inputs)).hexdigest()
+    destination = HOME / ".local/share/voxtype" / ("1.3.2-remote-streaming-" + fingerprint[:12])
+    binary = destination / "voxtype"
+    if not binary.is_file():
+        engine = shutil.which("podman", path="/usr/bin:/bin") or shutil.which("docker")
+        if not engine:
+            raise SystemExit("Install Podman or Docker to build Voxtype remote streaming.")
+        cache = HOME / ".cache/local-inference"
+        cache.mkdir(parents=True, exist_ok=True)
+        archive_path = cache / SOURCE_SHA256
+        if not archive_path.is_file() or hashlib.sha256(archive_path.read_bytes()).hexdigest() != SOURCE_SHA256:
+            url = f"https://codeload.github.com/peteonrails/voxtype/tar.gz/{COMMIT}"
+            with urllib.request.urlopen(url, timeout=60) as source:
+                data = source.read()
+            if hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
+                raise RuntimeError("Voxtype source archive SHA256 mismatch")
+            archive_path.write_bytes(data)
+        work = cache / ("voxtype-streaming-" + fingerprint[:12])
+        work.mkdir(exist_ok=True)
+        cargo_cache = cache / "voxtype-cargo"
+        target_cache = cache / "voxtype-target"
+        target_cache.mkdir(exist_ok=True)
+        for directory in ("git", "registry"):
+            (cargo_cache / directory).mkdir(parents=True, exist_ok=True)
+        source_dir = work / ("voxtype-" + COMMIT)
+        if not source_dir.exists():
+            with tempfile.TemporaryDirectory(prefix=".source-", dir=work) as temporary:
+                with tarfile.open(archive_path) as archive:
+                    archive.extractall(temporary, filter="data")
+                prepared = Path(temporary) / ("voxtype-" + COMMIT)
+                subprocess.run(["git", "apply", str(inputs[1])], cwd=prepared, check=True)
+                shutil.copyfile(inputs[2], prepared / "examples/hyprome_remote_streaming.rs")
+                prepared.rename(source_dir)
+        image = "localhost/voxtype-streaming-builder:" + fingerprint[:12]
+        if subprocess.run([engine, "image", "inspect", image], capture_output=True).returncode:
+            subprocess.run([engine, "build", "--no-cache", "-f", str(inputs[0]),
+                            "-t", image, str(RESOURCES)], check=True)
+        commands = (
+            "cargo fmt --all --check && "
+            "cargo test --locked --lib remote_whisper_streaming_factory_exposes_live_events && "
+            "cargo test --locked --lib transcribe::sliding_window && "
+            "cargo test --locked --lib output::streaming && "
+            "cargo test --locked --lib streaming_file_wait_outcome && "
+            "cargo test --locked --lib streaming_enabled_tracks_the_engine_that_will_actually_run && "
+            "cargo clippy --locked --lib -- -D warnings && "
+            "cargo build --locked --release --bin voxtype --example hyprome_remote_streaming"
+        )
+        subprocess.run([engine, "run", "--rm", "--network=host", "-v", f"{source_dir}:/build:Z",
+                        "-v", f"{target_cache}:/build/target:Z",
+                        "-v", f"{cargo_cache / 'git'}:/root/.cargo/git:Z",
+                        "-v", f"{cargo_cache / 'registry'}:/root/.cargo/registry:Z",
+                        image, "bash", "-euc", commands], check=True)
+        symbols = subprocess.check_output([
+            engine, "run", "--rm", "-v", f"{target_cache}:/target:Z", image,
+            "objdump", "-T", "/target/release/voxtype",
+        ])
+        versions = [tuple(map(int, version)) for version in re.findall(rb"GLIBC_(\d+)\.(\d+)", symbols)]
+        if not versions or max(versions) > (2, 35):
+            raise RuntimeError("Voxtype build exceeds the glibc 2.35 compatibility floor")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+            staging = Path(temporary)
+            shutil.copy2(target_cache / "release/voxtype", staging / "voxtype")
+            shutil.copy2(target_cache / "release/examples/hyprome_remote_streaming",
+                         staging / "remote-streaming-smoke")
+            (staging / "source-fingerprint").write_text(fingerprint + "\n")
+            staging.rename(destination)
+    link = HOME / ".local/bin/voxtype"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.exists() and not link.is_symlink():
+        backup = link.with_name("voxtype.pre-remote-streaming")
+        if backup.exists():
+            raise RuntimeError(f"Refusing to overwrite existing backup {backup}")
+        link.rename(backup)
+    temporary_link = link.with_name(".voxtype-streaming.install")
+    temporary_link.unlink(missing_ok=True)
+    temporary_link.symlink_to(binary)
+    temporary_link.replace(link)
+    print(f"Installed remote-streaming Voxtype: {binary}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

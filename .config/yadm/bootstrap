@@ -11,7 +11,7 @@ if command -v systemctl &>/dev/null && systemctl --user --version &>/dev/null; t
   systemctl --user start hyprmoncfgd.service
   systemctl --user enable caelestia-shell-watch.service
   systemctl --user start caelestia-shell-watch.service
-  # Native inference is set up below; llama-swap loads backends on demand.
+  # Native inference is set up below; llama-swap owns the model backends.
 fi
 
 # Install the font

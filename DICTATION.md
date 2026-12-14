@@ -2,22 +2,27 @@
 
 Voxtype records the default microphone and types the transcript in the focused
 application. It sends audio only to `http://127.0.0.1:1337/v1/audio/transcriptions`:
-llama-swap starts FastFlowLM on demand, and FastFlowLM runs `whisper-v3:turbo` on
+llama-swap starts and manages FastFlowLM, which runs `whisper-v3:turbo` on
 the AMD XDNA2 NPU. There is no cloud transcription or local CPU Whisper model.
 Qwen continues using the Vulkan GPU and is not evicted when dictating.
 
 Apply these dotfiles with yadm, then run:
 
 ```sh
-~/.local/bin/setup-local-inference
+~/.local/bin/install-local-inference
 sudo ~/.local/bin/setup-npu-memlock  # once, if the NPU memory limit is too low
+~/.local/bin/setup-local-inference
 systemctl --user restart llama-swap
 ~/.local/bin/setup-voxtype
 hyprctl reload
 ```
 
-The installer uses pinned upstream Voxtype 1.3.2 and FastFlowLM 1.0.16 binaries
-under `~/.local/share`, with explicit symlinks in `~/.local/bin`. It works on
+The installer builds pinned Voxtype 1.3.2 with the tracked remote-streaming
+patch and installs upstream FastFlowLM 1.0.16 under `~/.local/share`, with
+explicit symlinks in `~/.local/bin`. The first Voxtype build requires Podman
+or Docker and downloads a Rust toolchain and build dependencies in an Ubuntu
+22.04 container. Subsequent installs reuse the build while its inputs match.
+It works on
 Fedora Atomic without waiting for a new image or layering an RPM. FastFlowLM's
 portable archive includes XRT and its XDNA plugin. The host still needs an
 XDNA2 NPU, working `amdxdna` driver and firmware 1.1.0.0 or later. This laptop
@@ -36,22 +41,40 @@ systemd-run --user --wait --pipe -p LimitMEMLOCK=infinity ~/.local/bin/flm valid
 `~/.config/flm/models/Whisper-V3-Turbo-NPU2`, disables legacy hyprvoice units,
 and enables the graphical-session Voxtype service. It does not launch a
 separate FLM service: llama-swap owns startup, health checks and shutdown.
-After five minutes idle the Whisper backend unloads; the next transcription
-starts it again. The first request includes model startup time.
+llama-swap preloads Whisper and keeps it resident so ordinary dictation does
+not wait for NPU model startup. The first session immediately after starting
+the proxy may still include initialization time.
 
-Tap **Super+V** to record, speak, then tap again to insert text without sending.
+Tap **Super+V** to record: text appears while you speak, and later passes
+correct provisional words. Tap again to finish without sending, and wait for
+the final words before moving the cursor or changing focus.
 Hold **Super+V** for 300 ms, then speak; releasing inserts the successful,
 nonempty transcript and presses Enter. Starting hold mode writes to a private
 runtime file; no synthetic keys are sent while the shortcut is held.
 Failed or empty recordings never submit. Stopping a tap recording never
 submits. Open settings with `~/.local/bin/voxtype configure` or the tray menu.
 
-**Live words and revisions are not enabled in this path.** Voxtype 1.3.2's remote
-Whisper backend transcribes after recording stops. Its `streaming` setting is
-restricted to local backends, so setting it to true cannot provide live NPU
-transcription through HTTP. A follow-up bean records the required remote
-sliding-window streaming support in [bean nvey](.beans/hyprome-dev-dots-nvey--add-live-remote-npu-dictation-with-cursor-revision.md); that work must preserve tap-mode revisions
-and keep hold-mode typing deferred until release.
+Live words and revisions use a small patch against upstream commit
+`7e856650c75f0a04ca3218be4c3562c85c61fa69`. It enables Voxtype's existing
+sliding-window engine for the remote backend. Every 0.8 seconds it requests
+the recording's current audio through llama-swap; requests run serially,
+so slow inference increases latency without building a request backlog.
+Remote revision mode retains the full recording, bounded by the 120-second
+capture limit, and can correct any changed dictation suffix. This avoids
+duplicating phrases when a later pass changes earlier words or punctuation.
+Longer recordings increase inference time per pass and can take additional
+time to finalize after stopping. Lower latency for long recordings is tracked
+in [bean bmjr](.beans/hyprome-dev-dots-bmjr--reduce-long-recording-latency-in-remote-npu-live-d.md).
+Keep the cursor and focus in place while dictating.
+Hold mode keeps all streaming output in memory until release.
+
+The patch, container definition and real-time speech smoke test are tracked
+under `.local/share/local-inference/voxtype-streaming`. Run
+`~/.local/bin/build-voxtype-streaming` to build/install it separately. The
+source archive is checksum-pinned, Cargo uses its lockfile, and the installed
+directory includes a fingerprint of the source revision, patch and build
+inputs. Bootstrap installs this build so it cannot silently revert to stock
+Voxtype, whose remote backend does not support streaming.
 
 Voxtype follows the system default microphone. On Framework Laptop 13 AMD
 Ryzen AI 300 machines, setup installs a user WirePlumber rule disabling UCM for
