@@ -25,7 +25,7 @@
  		cmd->type == WTYPE_COMMAND_KEY_PRESS ?
  			WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED
  	);
-@@ -375,6 +388,8 @@
+@@ -375,18 +388,20 @@
  			upload_keymap(wtype);
  		}
  		key_code = text_keycodes[(key_code - 1) % ARRAY_SIZE(text_keycodes)];
@@ -34,6 +34,20 @@
  	}
  
  	zwp_virtual_keyboard_v1_key(
+ 			wtype->keyboard, 0, key_code, WL_KEYBOARD_KEY_STATE_PRESSED
+ 	);
+ 	wl_display_roundtrip(wtype->display);
+-	usleep(2000);
++	usleep(500);
+ 	zwp_virtual_keyboard_v1_key(
+ 		wtype->keyboard, 0, key_code, WL_KEYBOARD_KEY_STATE_RELEASED
+ 	);
+ 	wl_display_roundtrip(wtype->display);
+-	usleep(2000);
++	usleep(500);
+ }
+ 
+ static void run_text(struct wtype *wtype, struct wtype_command *cmd)
 @@ -493,6 +508,12 @@
  	size_t maximum = wtype->literal_only
  		? text_keycodes[ARRAY_SIZE(text_keycodes) - 1] + 8

@@ -6,6 +6,8 @@ printable-keycode fix prevents literal text from arriving on Escape,
 Backspace, Tab or modifier scancodes. `controls.patch` also gives dictation's
 Backspace/Enter/Shift commands their proper physical codes and waits 50 ms
 after keyboard initialization to avoid losing the first correction key.
+Key press/release spacing is 0.5 ms each; Voxtype adds no separate typing
+delay. The browser regression checks a 900-character paragraph for lost keys.
 
 The binary and upstream MIT license live in a fingerprinted directory under
 `~/.local/share/voxtype-keyboard`. Its private symlink is

@@ -64,15 +64,20 @@ service shutdown limit; the chat and NPU model services stay running.
 
 Live words and revisions use a small patch against upstream commit
 `7e856650c75f0a04ca3218be4c3562c85c61fa69`. It enables Voxtype's existing
-sliding-window engine for the remote backend. Every 0.8 seconds it requests
-the recording's current audio through llama-swap; requests run serially,
-so slow inference increases latency without building a request backlog.
-Remote revision mode retains the full recording, bounded by the 120-second
-capture limit, and can correct any changed dictation suffix. This avoids
-duplicating phrases when a later pass changes earlier words or punctuation.
-Longer recordings increase inference time per pass and can take additional
-time to finalize after stopping. Lower latency for long recordings is tracked
-in [bean bmjr](.beans/hyprome-dev-dots-bmjr--reduce-long-recording-latency-in-remote-npu-live-d.md).
+sliding-window engine for the remote backend. It checks for new audio every
+0.35 seconds, beginning after at least 0.3 seconds of audio. Requests run
+serially, so inference speed still determines how quickly words appear.
+Remote revisions retain recent speech and use Whisper's segment timestamps
+to retire completed utterances when the buffer reaches a 16-second target.
+The latest several seconds remain revisable. Completed segments become
+stable without matching text against earlier phrases, which avoids duplication
+when speech repeats. A long unbroken segment can exceed the target; missing,
+overlapping or mismatched timestamps retain audio rather than discard words.
+Stopping reuses the last inference when there is no new audio to transcribe.
+The private keyboard helper keeps its 50 ms initialization wait, but the extra
+300 ms per-update delay is disabled and key events use shorter spacing.
+Measurements and remaining performance work are tracked in
+[bean bmjr](.beans/hyprome-dev-dots-bmjr--reduce-long-recording-latency-in-remote-npu-live-d.md).
 Keep the cursor and focus in place while dictating.
 The helper retains its legacy `press`/`release` actions for custom
 hold-to-submit bindings, but they are not assigned to Super+V. Automatically

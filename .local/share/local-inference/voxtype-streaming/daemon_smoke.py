@@ -74,7 +74,9 @@ remote_timeout_secs = 180
 on_demand_loading = false
 streaming = true
 [streaming]
-interval_secs = 0.8
+interval_secs = 0.35
+min_audio_secs = 0.3
+max_buffer_secs = 16.0
 revision_mode = true
 [streaming_recovery]
 enabled = true
@@ -136,11 +138,25 @@ enabled = false
                 assert any('--' in event['args'] for event in events), (
                     'No live typing before stop:\n' + (root / 'daemon.log').read_text())
                 assert run([binary, 'status'], env=env) == 'streaming'
+                stop_requested = time.monotonic()
                 if helper:
                     run([helper, 'toggle'], env=env)
                 else:
                     run([binary, 'record', 'stop'], env=env)
+                stop_command_secs = time.monotonic() - stop_requested
+                deadline = time.monotonic() + 5
+                while True:
+                    graph = json.loads(run(['pw-dump']))
+                    connected = any(item['type'] == 'PipeWire:Interface:Node' and
+                                    item['info'].get('props', {}).get('node.name') == name + '_capture'
+                                    for item in graph)
+                    if not connected:
+                        break
+                    assert time.monotonic() < deadline, 'microphone capture did not stop promptly'
+                    time.sleep(0.02)
+                microphone_stop_secs = time.monotonic() - stop_requested
                 wait_state('idle', timeout=190)
+                finalize_secs = time.monotonic() - stop_requested
                 events = [json.loads(line) for line in output.read_text().splitlines()]
                 text = 'PREEXISTING: '
                 for event in events:
@@ -157,6 +173,10 @@ enabled = false
                 first = next(event['time'] - started for event in events if '--' in event['args'])
                 live = sum(event['time'] < before_stop for event in events)
                 print(f'PASS: first typing at {first:.2f}s; {live} output calls before stop; {text}')
+                print('TIMING: ' + json.dumps({'first_update_secs': first,
+                      'stop_command_secs': stop_command_secs,
+                      'microphone_stop_secs': microphone_stop_secs,
+                      'stop_to_final_secs': finalize_secs}))
                 output.unlink()
                 transcript = root / 'hold.txt'
                 run([binary, 'record', 'start', f'--file={transcript}', '--no-auto-submit'], env=env)

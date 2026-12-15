@@ -19,9 +19,9 @@ language = "en"
 on_demand_loading = false
 streaming = true
 [streaming]
-interval_secs = 0.8
-max_buffer_secs = 120.0
-min_audio_secs = 1.0
+interval_secs = 0.35
+max_buffer_secs = 16.0
+min_audio_secs = 0.3
 type_partials = true
 revision_mode = true
 [streaming_recovery]
@@ -33,7 +33,8 @@ fallback_to_clipboard = true
 auto_submit = false
 smart_auto_submit = false
 shift_enter_newlines = true
-pre_type_delay_ms = 300
+# The private keyboard helper already waits for its virtual keyboard to initialize.
+pre_type_delay_ms = 0
 [tray]
 enabled = true
 # Use the tray and audio cues instead of an OSD frontend.

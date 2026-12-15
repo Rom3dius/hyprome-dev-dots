@@ -1,8 +1,8 @@
 diff --git a/docs/CONFIGURATION.md b/docs/CONFIGURATION.md
-index 8ff9780..c3596fb 100644
+index 8ff9780..0f419a3 100644
 --- a/docs/CONFIGURATION.md
 +++ b/docs/CONFIGURATION.md
-@@ -6105,3 +6105,21 @@ incompatible hints fail without modifying the file. Model paths are preserved
+@@ -6105,3 +6105,23 @@ incompatible hints fail without modifying the file. Model paths are preserved
  literally and resolved like the worker: an existing current-directory path wins,
  otherwise the models directory is searched. Existing `config set` contracts are
  unchanged.
@@ -19,16 +19,18 @@ index 8ff9780..c3596fb 100644
 +output stays silent until stop; errors use the existing streaming recovery.
 +Use toggle activation for live cursor output on Wayland.
 +
-+Remote revision mode retains the recording's full audio and text until stop,
-+bounded by audio.max_duration_secs. This lets later passes correct earlier
-+words and avoids duplicate phrases caused by aligning repeated text against
-+a frozen prefix. Servers must support audio longer than 30 seconds (FLM does).
-+Longer recordings increase per-pass inference time.
++Remote revision mode uses `verbose_json` segment timestamps. Once the audio
++reaches `max_buffer_secs`, it retires completed, audio-aligned segments while
++keeping several seconds of recent words revisable. If the server cannot give
++valid completed timestamps, it keeps full context rather than guessing a
++text-only boundary. An unchanged final audio pass reuses its last result.
++Use a shorter interval and minimum-audio gate for earlier first words; inference
++requests still run serially. Keep the cursor and focus in place until finish.
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
-index 776c6db..c4cd7cb 100644
+index 776c6db..b1f3fe7 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -2784,3 +2784,21 @@ We want to hear from you! Voxtype is a young project and your feedback helps mak
+@@ -2784,3 +2784,23 @@ We want to hear from you! Voxtype is a young project and your feedback helps mak
  
  - **Something not working?** If Voxtype doesn't install cleanly, doesn't work on your system, or is buggy in any way, please [open an issue](https://github.com/peteonrails/voxtype/issues). I actively monitor and respond to issues.
  - **Like Voxtype?** I don't accept donations, but if you find it useful, a star on the [GitHub repository](https://github.com/peteonrails/voxtype) would mean a lot!
@@ -45,16 +47,18 @@ index 776c6db..c4cd7cb 100644
 +output stays silent until stop; errors use the existing streaming recovery.
 +Use toggle activation for live cursor output on Wayland.
 +
-+Remote revision mode retains the recording's full audio and text until stop,
-+bounded by audio.max_duration_secs. This lets later passes correct earlier
-+words and avoids duplicate phrases caused by aligning repeated text against
-+a frozen prefix. Servers must support audio longer than 30 seconds (FLM does).
-+Longer recordings increase per-pass inference time.
++Remote revision mode uses `verbose_json` segment timestamps. Once the audio
++reaches `max_buffer_secs`, it retires completed, audio-aligned segments while
++keeping several seconds of recent words revisable. If the server cannot give
++valid completed timestamps, it keeps full context rather than guessing a
++text-only boundary. An unchanged final audio pass reuses its last result.
++Use a shorter interval and minimum-audio gate for earlier first words; inference
++requests still run serially. Keep the cursor and focus in place until finish.
 diff --git a/docs/USER_MANUAL.md b/docs/USER_MANUAL.md
-index 38f35ac..a536d05 100644
+index 38f35ac..4be5c74 100644
 --- a/docs/USER_MANUAL.md
 +++ b/docs/USER_MANUAL.md
-@@ -3582,3 +3582,21 @@ leaves configuration unchanged. Restart separately when ready to apply it.
+@@ -3582,3 +3582,23 @@ leaves configuration unchanged. Restart separately when ready to apply it.
  Other engine catalogs remain browsable, but this local hotfix only adds
  cross-engine activation for generic GGUF. Existing configured-engine Use and
  terminal configuration retain their RC2 behavior.
@@ -71,11 +75,13 @@ index 38f35ac..a536d05 100644
 +output stays silent until stop; errors use the existing streaming recovery.
 +Use toggle activation for live cursor output on Wayland.
 +
-+Remote revision mode retains the recording's full audio and text until stop,
-+bounded by audio.max_duration_secs. This lets later passes correct earlier
-+words and avoids duplicate phrases caused by aligning repeated text against
-+a frozen prefix. Servers must support audio longer than 30 seconds (FLM does).
-+Longer recordings increase per-pass inference time.
++Remote revision mode uses `verbose_json` segment timestamps. Once the audio
++reaches `max_buffer_secs`, it retires completed, audio-aligned segments while
++keeping several seconds of recent words revisable. If the server cannot give
++valid completed timestamps, it keeps full context rather than guessing a
++text-only boundary. An unchanged final audio pass reuses its last result.
++Use a shorter interval and minimum-audio gate for earlier first words; inference
++requests still run serially. Keep the cursor and focus in place until finish.
 diff --git a/src/config/root.rs b/src/config/root.rs
 index b7d5cb6..e119609 100644
 --- a/src/config/root.rs
@@ -410,20 +416,21 @@ index bf6dea7..6ef50f7 100644
      fn gguf_is_chosen_by_extension_in_any_case() {
          assert!(is_gguf_model("parakeet-tdt-0.6b-v3-F16.gguf"));
 diff --git a/src/transcribe/sliding_window.rs b/src/transcribe/sliding_window.rs
-index 593a83c..effb03d 100644
+index 593a83c..24672e5 100644
 --- a/src/transcribe/sliding_window.rs
 +++ b/src/transcribe/sliding_window.rs
-@@ -201,6 +201,9 @@ pub struct SlidingWindowConfig {
+@@ -201,6 +201,10 @@ pub struct SlidingWindowConfig {
      /// word. See the module doc's "Revision mode" section. Default false
      /// keeps the conservative wait-for-agreement behavior.
      pub revision_mode: bool,
-+    /// Remote revision sessions retain the recording's full context. The
-+    /// daemon bounds capture duration; the server handles long audio.
++    /// Remote revision sessions retain uncommitted context, retiring completed
++    /// timestamped segments once max_buffer_s is reached. Without valid
++    /// timestamps they retain full context rather than guess a text boundary.
 +    pub full_context_revisions: bool,
  }
  
  impl Default for SlidingWindowConfig {
-@@ -220,6 +223,7 @@ impl Default for SlidingWindowConfig {
+@@ -220,6 +224,7 @@ impl Default for SlidingWindowConfig {
              partial_min_words: 1,
              type_partials: true,
              revision_mode: false,
@@ -431,7 +438,26 @@ index 593a83c..effb03d 100644
          }
      }
  }
-@@ -488,6 +492,9 @@ impl Session {
+@@ -466,6 +471,9 @@ struct Session {
+     /// on a later tick. Empty and unused when `config.revision_mode` is
+     /// false. See the module doc's "Revision mode" section.
+     provisional_words: Vec<String>,
++    timed_segments: Vec<super::TimedSegment>,
++    last_inferred_samples: usize,
++    last_transcription: Option<String>,
+ }
+ 
+ impl Session {
+@@ -482,12 +490,18 @@ impl Session {
+             confirmed_words: Vec::new(),
+             last_delta_words: Vec::new(),
+             provisional_words: Vec::new(),
++            timed_segments: Vec::new(),
++            last_inferred_samples: 0,
++            last_transcription: None,
+         }
+     }
+ 
      /// Append audio and trim once past `max_buffer_s` (enters sliding mode).
      fn feed(&mut self, samples: &[f32]) {
          self.buffer.extend_from_slice(samples);
@@ -441,7 +467,124 @@ index 593a83c..effb03d 100644
  
          let max_samples = (self.config.max_buffer_s * self.config.sample_rate as f32) as usize;
          let mut dropped = 0usize;
-@@ -701,6 +708,9 @@ impl Session {
+@@ -503,7 +517,7 @@ impl Session {
+ 
+     /// Transcribe the whole buffer, applying the silence + hallucination
+     /// gates. Returns `None` when there is nothing worth committing.
+-    fn transcribe_buffer(&self) -> Result<Option<String>, TranscribeError> {
++    fn transcribe_buffer(&mut self) -> Result<Option<String>, TranscribeError> {
+         if self.buffer.is_empty() {
+             return Ok(None);
+         }
+@@ -513,8 +527,21 @@ impl Session {
+         if rms(&self.buffer) < self.config.min_speech_rms {
+             return Ok(None);
+         }
++        if self.config.full_context_revisions && self.last_inferred_samples == self.buffer.len() {
++            return Ok(self.last_transcription.clone());
++        }
+         let infer_start = std::time::Instant::now();
+-        let result = self.base.transcribe(&self.buffer);
++        let result = if self.config.full_context_revisions && self.config.revision_mode {
++            self.timed_segments = self.base.transcribe_timed(&self.buffer)?;
++            Ok(self
++                .timed_segments
++                .iter()
++                .map(|segment| segment.text.as_str())
++                .collect::<Vec<_>>()
++                .join(" "))
++        } else {
++            self.base.transcribe(&self.buffer)
++        };
+         if let Some((measurements, generation)) = &self.measurements {
+             let runtime = self.base.runtime_metadata();
+             let language = self.base.last_detected_language();
+@@ -551,10 +578,13 @@ impl Session {
+                 self.buffer.len() as f32 / self.config.sample_rate as f32,
+             );
+         }
+-        if text.is_empty() || is_hallucination(&text) {
+-            return Ok(None);
+-        }
+-        Ok(Some(text))
++        self.last_inferred_samples = self.buffer.len();
++        self.last_transcription = if text.is_empty() || is_hallucination(&text) {
++            None
++        } else {
++            Some(text)
++        };
++        Ok(self.last_transcription.clone())
+     }
+ 
+     /// One interval tick: re-transcribe, diff, and return the newly-committed
+@@ -580,9 +610,66 @@ impl Session {
+ 
+         self.prev_whisper = curr;
+         self.last_words = curr_words;
++        self.retire_timed_prefix();
+         Ok(deltas)
+     }
+ 
++    /// Commit only an audio-aligned prefix that the server marked complete.
++    /// Keep several seconds revisable, and never infer a boundary by matching
++    /// repeated words against previously emitted text.
++    fn retire_timed_prefix(&mut self) {
++        if !self.config.full_context_revisions || !self.config.revision_mode {
++            return;
++        }
++        let duration = self.buffer.len() as f32 / self.config.sample_rate as f32;
++        if duration < self.config.max_buffer_s {
++            return;
++        }
++        let keep_secs = (self.config.max_buffer_s / 3.0).clamp(3.0, 8.0);
++        let cutoff = duration - keep_secs;
++        let mut previous_end = 0.0;
++        for segment in &self.timed_segments {
++            if !segment.start_secs.is_finite()
++                || !segment.end_secs.is_finite()
++                || segment.start_secs < previous_end
++                || segment.end_secs <= segment.start_secs
++                || segment.end_secs > duration
++            {
++                return;
++            }
++            previous_end = segment.end_secs;
++        }
++        let mut end = 0.0;
++        let mut prefix = Vec::new();
++        for segment in &self.timed_segments {
++            if segment.end_secs > cutoff {
++                break;
++            }
++            prefix.extend(segment.text.split_whitespace().map(str::to_owned));
++            end = segment.end_secs;
++        }
++        if prefix.is_empty()
++            || prefix.len() > self.provisional_words.len()
++            || self.provisional_words[..prefix.len()] != prefix
++        {
++            return;
++        }
++        let drop_samples = (end * self.config.sample_rate as f32).round() as usize;
++        if drop_samples == 0 || drop_samples >= self.buffer.len() {
++            return;
++        }
++        self.provisional_words.drain(..prefix.len());
++        self.full_text_parts.push(prefix.join(" "));
++        self.buffer.drain(..drop_samples);
++        self.timed_segments.clear();
++        self.last_inferred_samples = 0;
++        self.last_transcription = None;
++        tracing::info!(
++            "[sliding] Retired {end:.2}s of timed audio; {:.2}s remain revisable",
++            self.buffer.len() as f32 / self.config.sample_rate as f32
++        );
++    }
++
+     /// The default (`revision_mode = false`) commit policy: withhold each
+     /// mode's tail until it's agreed across two consecutive ticks. See the
+     /// module doc's "Commit policy" section.
+@@ -701,6 +788,9 @@ impl Session {
      /// `final_flush` since both need the same computation, just against a
      /// different `curr`.
      fn revision_new_tail(&self, curr: &str) -> Option<Vec<String>> {
@@ -451,7 +594,7 @@ index 593a83c..effb03d 100644
          // Both modes diff against *text*, not a raw word-count index.
          // Growing mode used to slice `curr_words[confirmed_words.len()..]`
          // directly, assuming curr_words[..confirmed_words.len()] always
-@@ -731,7 +741,14 @@ impl Session {
+@@ -731,7 +821,14 @@ impl Session {
      /// end into `full_text_parts`, where it's confirmed and can never be
      /// revised again. See the module doc's "Revision mode" section.
      fn reconcile_revision(&mut self, new_tail_words: Vec<String>) -> Option<Delta> {
@@ -467,7 +610,7 @@ index 593a83c..effb03d 100644
          // Whether there's confirmed text before the whole provisional
          // block — only matters when agree_n == 0; typed_len_from/
          // format_typed already account for agree_n > 0 themselves (an
-@@ -771,7 +788,8 @@ impl Session {
+@@ -771,7 +868,8 @@ impl Session {
          // end into permanently-confirmed text. Pure bookkeeping: this
          // content is already correctly on screen as part of the delta
          // just computed above, so no additional typing is needed for it.
@@ -477,7 +620,7 @@ index 593a83c..effb03d 100644
              let confirm_upto = self.provisional_words.len() - REVISION_LAG_WORDS;
              let newly_confirmed: Vec<String> =
                  self.provisional_words.drain(..confirm_upto).collect();
-@@ -1335,6 +1353,29 @@ mod tests {
+@@ -1335,6 +1433,127 @@ mod tests {
          assert_eq!(session.provisional_words, words("hello world"));
      }
  
@@ -504,10 +647,108 @@ index 593a83c..effb03d 100644
 +        assert!(!session.sliding);
 +    }
 +
++    #[test]
++    fn timed_retirement_keeps_repeated_phrases_aligned_with_audio() {
++        let mut session = revision_session();
++        session.config.full_context_revisions = true;
++        session.config.max_buffer_s = 16.0;
++        session.buffer = (0..320_000).map(|n| n as f32).collect();
++        session.reconcile_revision(words("repeat phrase. repeat phrase."));
++        session.timed_segments = vec![
++            super::super::TimedSegment {
++                text: "repeat phrase.".into(),
++                start_secs: 0.0,
++                end_secs: 10.0,
++            },
++            super::super::TimedSegment {
++                text: "repeat phrase.".into(),
++                start_secs: 10.0,
++                end_secs: 20.0,
++            },
++        ];
++        session.retire_timed_prefix();
++        assert_eq!(session.buffer.len(), 160_000);
++        assert_eq!(session.buffer[0], 160_000.0);
++        assert_eq!(session.full_text_parts, ["repeat phrase."]);
++        assert_eq!(session.provisional_words, words("repeat phrase."));
++        assert_eq!(
++            session.reconcile_revision(words("repeat phrase. more.")),
++            Some(Delta::Append(" more.".into()))
++        );
++    }
++
++    #[test]
++    fn remote_retirement_without_a_complete_aligned_segment_keeps_audio() {
++        for (text, start, end) in [
++            ("different text", 0.0, 10.0),
++            ("repeat phrase.", 0.0, 20.0),
++            ("repeat phrase.", f32::NAN, 10.0),
++            ("repeat phrase.", 10.0, 5.0),
++        ] {
++            let mut session = revision_session();
++            session.config.full_context_revisions = true;
++            session.config.max_buffer_s = 16.0;
++            session.buffer = loud_samples(20.0);
++            session.reconcile_revision(words("repeat phrase."));
++            session.timed_segments = vec![super::super::TimedSegment {
++                text: text.into(),
++                start_secs: start,
++                end_secs: end,
++            }];
++            session.retire_timed_prefix();
++            assert_eq!(session.buffer.len(), 320_000);
++            assert!(session.full_text_parts.is_empty());
++        }
++    }
++
++    #[test]
++    fn overlapping_timestamps_never_cut_into_following_speech() {
++        let mut session = revision_session();
++        session.config.full_context_revisions = true;
++        session.config.max_buffer_s = 16.0;
++        session.buffer = loud_samples(20.0);
++        session.reconcile_revision(words("first sentence. following speech."));
++        session.timed_segments = vec![
++            super::super::TimedSegment {
++                text: "first sentence.".into(),
++                start_secs: 0.0,
++                end_secs: 10.0,
++            },
++            super::super::TimedSegment {
++                text: "following speech.".into(),
++                start_secs: 9.5,
++                end_secs: 19.0,
++            },
++        ];
++        session.retire_timed_prefix();
++        assert_eq!(session.buffer.len(), 320_000);
++        assert!(session.full_text_parts.is_empty());
++    }
++
++    #[test]
++    fn remote_final_flush_reuses_an_unchanged_audio_pass() {
++        use std::sync::atomic::{AtomicUsize, Ordering};
++        struct Counting(Arc<AtomicUsize>);
++        impl Transcriber for Counting {
++            fn transcribe(&self, _: &[f32]) -> Result<String, TranscribeError> {
++                self.0.fetch_add(1, Ordering::SeqCst);
++                Ok("hello world".into())
++            }
++        }
++        let count = Arc::new(AtomicUsize::new(0));
++        let mut session = revision_session();
++        session.config.full_context_revisions = true;
++        session.base = Arc::new(Counting(count.clone()));
++        session.feed(&loud_samples(2.0));
++        assert!(!session.on_tick().unwrap().is_empty());
++        assert!(session.final_flush().unwrap().is_none());
++        assert_eq!(count.load(Ordering::SeqCst), 1);
++    }
++
      #[test]
      fn reconcile_revision_no_change_emits_nothing() {
          let mut session = revision_session();
-@@ -1529,6 +1570,7 @@ mod tests {
+@@ -1529,6 +1748,7 @@ mod tests {
              partial_min_words: 1,
              type_partials: true,
              revision_mode: false,

@@ -41,13 +41,18 @@ try {
     const value = surface === 'input' ? 'value' : 'textContent';
     for (const chunks of [['hello', ' world', ' again.'], ['a b c'], ['abcdefghijklm?XYZ']]) {
       await evaluate(`${surface}.${value}='';${surface}.focus();window.keyEvents=[];`);
-      for (const text of chunks) await type('-s', '300', '--', text);
+      for (const text of chunks) await type('--', text);
       assert.equal(await evaluate(`${surface}.${value}`), chunks.join(''));
       const events = await evaluate('window.keyEvents');
       assert(!events.some(e => ['Escape', 'Backspace', 'Tab', 'Enter', 'ControlLeft', 'ShiftLeft'].includes(e.code)), JSON.stringify(events));
     }
     console.log(`PASS: ${surface} preserves spaces and punctuation across live updates`);
   }
+  const paragraph = 'The quick brown fox jumps over the lazy dog. '.repeat(20);
+  await evaluate("input.value='';input.focus();window.keyEvents=[];");
+  await type('--', paragraph);
+  assert.equal(await evaluate('input.value'), paragraph);
+  console.log('PASS: rapid typing preserves a complete paragraph without an extra pre-type delay');
   await evaluate("input.value='';input.focus();window.keyEvents=[];");
   await type('--', 'turn on the lamp');
   await type(...Array.from({length: 5}, () => ['-k', 'BackSpace']).flat());

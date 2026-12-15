@@ -50,3 +50,6 @@ running. Whisper requests are serialized, the cold-start health timeout is
 180 seconds. Whisper is preloaded and has no idle eviction so live dictation
 can start promptly; llama-swap still owns its process lifecycle. See [DICTATION.md](DICTATION.md)
 for host NPU setup, shortcut behavior and the remote-streaming build.
+Live transcription retires completed audio using Whisper segment timestamps
+and keeps recent speech revisable, with a 16-second buffer target. Invalid
+timestamps retain the original audio safely; inference requests remain serial.
