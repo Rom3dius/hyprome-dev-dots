@@ -122,15 +122,14 @@ almost exactly (same `wpctl`/`brightnessctl` commands).
 
 | Bind | Action |
 |---|---|
-| Tap `SUPER + V` | Record; tap again to insert the completed transcript without sending |
-| Hold `SUPER + V` | After 300 ms, record until release, then transcribe and press Enter |
+| `SUPER + V` | Start live dictation immediately; press again to finish without sending |
 | Tap `SUPER + V` while dictation is finishing | Cancel pending dictation and keep text already typed |
 
 Settings: `voxtype configure`, or Settings from the tray menu. Transcription
 runs locally through llama-swap and FastFlowLM's NPU Whisper `whisper-v3:turbo`
-and follows the default audio input. Tap mode types live and revises words;
-hold mode inserts the final transcript on release.
-Tap mode inserts text for review. Hold mode submits with Enter in the focused application.
+and follows the default audio input. Text appears live and is revised as you
+speak. Holding Super+V also toggles; release timing never selects silent
+recording or submits with Enter.
 See [DICTATION.md](DICTATION.md) for setup and audio troubleshooting.
 
 ## Removed from the old config

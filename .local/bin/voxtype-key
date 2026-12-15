@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Super+V: tap to toggle, hold to dictate and submit on release."""
+"""Super+V toggles live dictation; legacy press/release supports custom holds."""
 import fcntl
 import json
 import os
@@ -123,7 +123,7 @@ def recover(state, token):
                 save_state({"mode": "ignore"})
 
 
-def press():
+def press(*, toggle=False):
     token = uuid.uuid4().hex
     recovery = None
     with locked():
@@ -155,6 +155,12 @@ def press():
             save_state({"mode": "ignore"})
             return
         else:
+            if toggle:
+                # Start on press. A missed/late key release must never turn
+                # the user's toggle shortcut into silent file-output mode.
+                command("record", "start", "--no-auto-submit")
+                save_state({"mode": "toggle", "token": token})
+                return
             save_state({"mode": "pending", "token": token})
     if recovery is not None:
         recover(recovery, token)
@@ -212,9 +218,11 @@ def release():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["press"]:
+    if sys.argv[1:] == ["toggle"]:
+        press(toggle=True)
+    elif sys.argv[1:] == ["press"]:
         press()
     elif sys.argv[1:] == ["release"]:
         release()
     else:
-        sys.exit("Usage: voxtype-key press|release")
+        sys.exit("Usage: voxtype-key toggle|press|release")

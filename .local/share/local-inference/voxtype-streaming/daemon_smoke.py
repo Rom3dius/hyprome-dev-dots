@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Verify live daemon output using a virtual mic and a wtype recorder.
 
-Usage: daemon_smoke.py /path/to/patched/voxtype /path/to/16khz-mono-jfk.wav
+Usage: daemon_smoke.py /path/to/patched/voxtype /path/to/16khz-mono-jfk.wav [voxtype-key]
 No keys are sent to the desktop and the default microphone is not changed.
 """
 import json
@@ -26,7 +26,11 @@ def run(args, **kwargs):
 
 
 def main():
-    binary, wav = map(lambda p: str(Path(p).resolve()), sys.argv[1:])
+    binary, wav = map(lambda p: str(Path(p).resolve()), sys.argv[1:3])
+    helper = str(Path(sys.argv[3]).resolve()) if len(sys.argv) > 3 else None
+    if helper:
+        assert Path(binary) == (Path.home() / '.local/bin/voxtype').resolve(), (
+            'Shortcut helper tests require the installed Voxtype binary')
     if os.environ.get('VOXTYPE_TEST_REAL_WTYPE'):
         display = Path(os.environ.get('WAYLAND_DISPLAY', ''))
         assert display.is_absolute() and display.is_socket() and (
@@ -109,7 +113,10 @@ enabled = false
                         time.sleep(0.1)
                     raise AssertionError(f'expected {expected}; log:\n' + (root / 'daemon.log').read_text())
                 wait_state('idle')
-                run([binary, 'record', 'start', '--no-auto-submit'], env=env)
+                if helper:
+                    run([helper, 'toggle'], env=env)
+                else:
+                    run([binary, 'record', 'start', '--no-auto-submit'], env=env)
                 wait_state('streaming')
                 def verify_capture():
                     graph = json.loads(run(['pw-dump']))
@@ -129,7 +136,10 @@ enabled = false
                 assert any('--' in event['args'] for event in events), (
                     'No live typing before stop:\n' + (root / 'daemon.log').read_text())
                 assert run([binary, 'status'], env=env) == 'streaming'
-                run([binary, 'record', 'stop'], env=env)
+                if helper:
+                    run([helper, 'toggle'], env=env)
+                else:
+                    run([binary, 'record', 'stop'], env=env)
                 wait_state('idle', timeout=190)
                 events = [json.loads(line) for line in output.read_text().splitlines()]
                 text = 'PREEXISTING: '

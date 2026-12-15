@@ -137,6 +137,28 @@ class DictationSubmitTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(self.module.read_state()['mode'], 'finishing')
 
+    def test_toggle_starts_live_immediately_without_a_release_event(self):
+        self.module.save_state({'mode': 'finishing', 'token': 'old'})
+        with patch.object(self.module, 'command', side_effect=['idle', '']) as command, \
+                patch.object(self.module.time, 'sleep') as sleep, \
+                patch.object(self.module, 'emit') as emit:
+            self.module.press(toggle=True)
+        self.assertEqual([call.args for call in command.call_args_list], [
+            ('status',), ('record', 'start', '--no-auto-submit')])
+        self.assertEqual(self.module.read_state()['mode'], 'toggle')
+        sleep.assert_not_called()
+        emit.assert_not_called()
+
+    def test_toggle_stops_without_needing_a_release_event(self):
+        self.module.save_state({'mode': 'toggle', 'token': 'active'})
+        with patch.object(self.module, 'command', side_effect=['streaming', '']) as command, \
+                patch.object(self.module, 'emit') as emit:
+            self.module.press(toggle=True)
+        self.assertEqual([call.args for call in command.call_args_list], [
+            ('status',), ('record', 'stop')])
+        self.assertEqual(self.module.read_state()['mode'], 'finishing')
+        emit.assert_not_called()
+
     def test_short_cli_commands_have_a_timeout(self):
         with patch.object(self.module.subprocess, 'run') as run:
             self.module.command('status')

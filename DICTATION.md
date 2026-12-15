@@ -51,18 +51,14 @@ the proxy may still include initialization time.
 Tap **Super+V** to record: text appears while you speak, and later passes
 correct provisional words. Tap again to finish without sending, and wait for
 the final words before moving the cursor or changing focus.
-Hold **Super+V** for 300 ms, then speak; releasing inserts the successful,
-nonempty transcript and presses Enter. Starting hold mode writes to a private
-runtime file; no synthetic keys are sent while the shortcut is held.
-Failed or empty recordings never submit. Stopping a tap recording never
-submits. Open settings with `~/.local/bin/voxtype configure` or the tray menu.
+Super+V starts on key press and always toggles live dictation, even if held.
+Releasing the keys does not select a different mode or submit text.
+Open settings with `~/.local/bin/voxtype configure` or the tray menu.
 
 Stopping the microphone and finishing transcription are separate steps.
 Long recordings may keep revising text after the first stop tap. If you
 want to stop waiting, tap **Super+V again**: this resets dictation, keeps text
-already typed, and discards pending words. The same extra tap cancels a
-hold-to-submit session that is waiting or typing; a cancelled session never
-presses Enter afterward. Once finalization finishes normally, Super+V starts
+already typed, and discards pending words. Once finalization finishes normally, Super+V starts
 a new recording as usual. Recovery restarts only Voxtype and has a three-second
 service shutdown limit; the chat and NPU model services stay running.
 
@@ -78,7 +74,10 @@ Longer recordings increase inference time per pass and can take additional
 time to finalize after stopping. Lower latency for long recordings is tracked
 in [bean bmjr](.beans/hyprome-dev-dots-bmjr--reduce-long-recording-latency-in-remote-npu-live-d.md).
 Keep the cursor and focus in place while dictating.
-Hold mode keeps all streaming output in memory until release.
+The helper retains its legacy `press`/`release` actions for custom
+hold-to-submit bindings, but they are not assigned to Super+V. Automatically
+choosing tap or hold after 300 ms proved unreliable: a tap could become a
+silent private-file recording if release arrived late or was missed.
 
 If live words run together, check that the service's PATH starts with
 `~/.local/libexec/voxtype` and run `~/.local/bin/install-local-inference voxtype`
