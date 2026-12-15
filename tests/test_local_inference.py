@@ -6,8 +6,11 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -87,6 +90,9 @@ class DictationSubmitTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.module.RUNTIME = Path(self.directory.name)
+        # Tests must never invoke desktop typing or the real microphone.
+        self.module.VOXTYPE = str(self.module.RUNTIME / 'fake-voxtype')
+        self.module.WTYPE = str(self.module.RUNTIME / 'fake-wtype')
         self.transcript = self.module.RUNTIME / 'transcript.txt'
         self.transcript.write_text('stale text')
         self.module.save_state({'mode': 'hold', 'transcript': str(self.transcript)})
@@ -94,10 +100,12 @@ class DictationSubmitTests(unittest.TestCase):
     def test_success_types_then_submits_once(self):
         with patch.object(self.module, 'command', return_value=json.dumps({'status': 'ok', 'text': 'hello'})), \
                 patch.object(self.module.time, 'sleep'), \
+                patch.object(self.module, 'emit', return_value=True) as emit, \
                 patch.object(self.module.subprocess, 'run') as run:
             self.module.release()
-        self.assertEqual([call.args[0] for call in run.call_args_list], [
-            [self.module.WTYPE, '--', 'hello'], [self.module.WTYPE, '-k', 'Return']])
+        self.assertEqual([call.args[1:] for call in emit.call_args_list], [
+            ('--', 'hello'), ('-k', 'Return')])
+        run.assert_not_called()
         self.assertFalse(self.transcript.exists())
 
     def test_empty_and_failed_outcomes_never_type_or_submit(self):
@@ -127,6 +135,126 @@ class DictationSubmitTests(unittest.TestCase):
             self.module.release()
         self.assertEqual(command.call_args_list[-1].args, ('record', 'stop'))
         run.assert_not_called()
+        self.assertEqual(self.module.read_state()['mode'], 'finishing')
+
+    def test_short_cli_commands_have_a_timeout(self):
+        with patch.object(self.module.subprocess, 'run') as run:
+            self.module.command('status')
+        self.assertEqual(run.call_args.kwargs['timeout'], self.module.COMMAND_TIMEOUT)
+
+    def test_second_stop_recovers_instead_of_repeating_stop(self):
+        previous = {'mode': 'finishing', 'token': 'old'}
+        self.module.save_state(previous)
+        with patch.object(self.module, 'command', return_value='streaming') as command, \
+                patch.object(self.module, 'recover') as recover:
+            self.module.press()
+            self.module.release()
+        command.assert_called_once_with('status')
+        self.assertEqual(recover.call_args.args[0], previous)
+        self.assertEqual(self.module.read_state()['mode'], 'recovering')
+
+    def test_new_press_is_not_blocked_by_hold_wait_and_old_result_cannot_submit(self):
+        waiting = threading.Event()
+        finish = threading.Event()
+        failures = []
+
+        def command(*args, **kwargs):
+            if args == ('status',):
+                return 'streaming'
+            waiting.set()
+            if not finish.wait(3):
+                raise AssertionError('shortcut was blocked by the hold waiter')
+            return json.dumps({'status': 'ok', 'text': 'late transcript'})
+
+        def release():
+            try:
+                self.module.release()
+            except Exception as error:
+                failures.append(error)
+
+        with patch.object(self.module, 'command', side_effect=command), \
+                patch.object(self.module, 'recover') as recover, \
+                patch.object(self.module.subprocess, 'Popen') as output:
+            worker = threading.Thread(target=release)
+            worker.start()
+            try:
+                self.assertTrue(waiting.wait(1))
+                started = time.monotonic()
+                self.module.press()
+                self.assertLess(time.monotonic() - started, 0.5)
+                recover.assert_called_once()
+            finally:
+                finish.set()
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(failures, [])
+            output.assert_not_called()
+        self.assertEqual(self.module.read_state()['mode'], 'recovering')
+
+    def test_cancel_stops_only_the_registered_child_and_keeps_new_state(self):
+        self.module.save_state({'mode': 'finishing', 'token': 'old'})
+        results = []
+        worker = threading.Thread(target=lambda: results.append(self.module.run_current(
+            'old', [sys.executable, '-c', 'import time; time.sleep(60)'], 5)))
+        worker.start()
+        previous = None
+        try:
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with self.module.locked():
+                    state = self.module.read_state()
+                    if state.get('child_pid'):
+                        previous = state
+                        self.module.save_state({'mode': 'pending', 'token': 'new'})
+                        break
+                time.sleep(0.01)
+            self.assertIsNotNone(previous)
+            self.module.stop_child(previous)
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(results, [None])
+            self.assertEqual(self.module.read_state(), {'mode': 'pending', 'token': 'new'})
+        finally:
+            if previous:
+                self.module.stop_child(previous)
+            worker.join(6)
+
+    def test_cancelled_generation_never_starts_a_typing_process(self):
+        self.module.save_state({'mode': 'pending', 'token': 'new'})
+        with patch.object(self.module.subprocess, 'Popen') as output:
+            self.assertFalse(self.module.emit('old', '-k', 'Return'))
+        output.assert_not_called()
+
+    def test_stale_child_identity_never_signals_an_unrelated_process(self):
+        process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        try:
+            self.module.stop_child({'child_pid': process.pid, 'child_start': 'wrong-generation'})
+            self.assertIsNone(process.poll())
+        finally:
+            process.terminate()
+            process.wait(timeout=2)
+
+    def test_unresponsive_status_recovers_instead_of_holding_the_shortcut(self):
+        with patch.object(self.module, 'command', side_effect=subprocess.TimeoutExpired('status', 3)), \
+                patch.object(self.module, 'recover') as recover:
+            self.module.press()
+        recover.assert_called_once()
+        self.assertEqual(self.module.read_state()['mode'], 'recovering')
+
+    def test_output_failure_never_sends_enter(self):
+        with patch.object(self.module, 'command', return_value=json.dumps({'status': 'ok', 'text': 'hello'})), \
+                patch.object(self.module.time, 'sleep'), \
+                patch.object(self.module, 'emit', return_value=False) as emit:
+            self.module.release()
+        self.assertEqual([call.args[1:] for call in emit.call_args_list], [('--', 'hello')])
+
+    def test_recovery_timeout_is_bounded_and_releases_recovery_state(self):
+        self.module.save_state({'mode': 'recovering', 'token': 'reset'})
+        with patch.object(self.module.subprocess, 'run', side_effect=subprocess.TimeoutExpired('systemctl', 8)) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.module.recover({}, 'reset')
+        self.assertEqual(run.call_args.kwargs['timeout'], 8)
+        self.assertEqual(self.module.read_state(), {'mode': 'ignore'})
 
 
 if __name__ == '__main__':

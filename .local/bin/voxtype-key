@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -11,13 +12,24 @@ import uuid
 from contextlib import contextmanager
 
 HOLD_SECONDS = 0.3
+COMMAND_TIMEOUT = 3
+WAIT_TIMEOUT = 210
+OUTPUT_TIMEOUT = 20
 VOXTYPE = str(Path.home() / ".local/bin/voxtype")
 WTYPE = str(Path.home() / ".local/libexec/voxtype/wtype")
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) / "voxtype-key"
 
 
-def command(*args):
-    return subprocess.run([VOXTYPE, *args], check=True, capture_output=True, text=True).stdout.strip()
+def command(*args, timeout=COMMAND_TIMEOUT, token=None):
+    if token is None:
+        result = subprocess.run([VOXTYPE, *args], check=True, capture_output=True,
+                                text=True, timeout=timeout)
+    else:
+        result = run_current(token, [VOXTYPE, *args], timeout)
+        if result is None:
+            return ""
+        result.check_returncode()
+    return result.stdout.strip()
 
 
 @contextmanager
@@ -36,22 +48,117 @@ def read_state():
 
 
 def save_state(state):
-    (RUNTIME / "state.json").write_text(json.dumps(state))
+    temporary = RUNTIME / "state.json.new"
+    temporary.write_text(json.dumps(state))
+    temporary.replace(RUNTIME / "state.json")
+
+
+def current(token):
+    state = read_state()
+    return state.get("mode") == "finishing" and state.get("token") == token
+
+
+def process_start(pid):
+    # Field 22 follows the parenthesized command name, which can contain spaces.
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+
+def stop_child(state):
+    """Stop only this session's waiter or typing child, guarding PID reuse."""
+    if not (pid := state.get("child_pid")):
+        return
+    try:
+        descriptor = os.pidfd_open(pid)
+        try:
+            if process_start(pid) == state.get("child_start"):
+                signal.pidfd_send_signal(descriptor, signal.SIGTERM)
+        finally:
+            os.close(descriptor)
+    except (ProcessLookupError, FileNotFoundError):
+        pass
+
+
+def run_current(token, args, timeout):
+    # Register the child while locked, then wait without the shortcut lock.
+    # A new press can revoke this generation and stop its typing process.
+    with locked():
+        if not current(token):
+            return None
+        process = subprocess.Popen(args, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        state = read_state()
+        state.update(child_pid=process.pid, child_start=process_start(process.pid))
+        save_state(state)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    with locked():
+        if not current(token):
+            return None
+        state = read_state()
+        state.pop("child_pid", None)
+        state.pop("child_start", None)
+        save_state(state)
+        return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+
+
+def emit(token, *args):
+    result = run_current(token, [WTYPE, *args], OUTPUT_TIMEOUT)
+    return result is not None and result.returncode == 0
+
+
+def recover(state, token):
+    stop_child(state)
+    # Restart only dictation. TimeoutStopSec in its unit bounds a daemon
+    # blocked on output or a synchronous HTTP worker. Keep already typed text.
+    try:
+        subprocess.run(["systemctl", "--user", "restart", "voxtype.service"],
+                       check=True, capture_output=True, timeout=8)
+    finally:
+        with locked():
+            if read_state().get("token") == token:
+                save_state({"mode": "ignore"})
 
 
 def press():
     token = uuid.uuid4().hex
+    recovery = None
     with locked():
-        status = command("status")
-        if status in {"recording", "streaming"}:
+        previous = read_state()
+        if previous.get("mode") == "recovering":
+            return
+        try:
+            status = command("status")
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+            status = "unresponsive"
+        if (previous.get("mode") == "finishing" and
+                (previous.get("transcript") or status != "idle")) or status in {
+                    "transcribing", "outputting", "unresponsive"}:
+            # A second stop cancels pending work instead of sending Stop
+            # repeatedly to a daemon that still reports "streaming".
+            save_state({"mode": "recovering", "token": token})
+            recovery = previous
+        elif status in {"recording", "streaming"}:
             # A tap ending a toggle session must keep that session's submit policy.
-            command("record", "stop")
+            save_state({"mode": "finishing", "token": token})
+            try:
+                command("record", "stop")
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                save_state({"mode": "recovering", "token": token})
+                recovery = previous
+            else:
+                return
+        elif status != "idle":
             save_state({"mode": "ignore"})
             return
-        if status != "idle":
-            save_state({"mode": "ignore"})
-            return
-        save_state({"mode": "pending", "token": token})
+        else:
+            save_state({"mode": "pending", "token": token})
+    if recovery is not None:
+        recover(recovery, token)
+        return
     time.sleep(HOLD_SECONDS)
     with locked():
         state = read_state()
@@ -64,33 +171,44 @@ def press():
 
 
 def release():
+    finishing = None
     with locked():
         state = read_state()
         if state.get("mode") == "pending":
             command("record", "start", "--no-auto-submit")
+            save_state({})
         elif state.get("mode") == "hold":
-            transcript = Path(state["transcript"])
-            try:
-                # --wait reports success/empty/failure; never submit stale or
-                # incomplete text when a recording fails or hears no speech.
-                outcome = json.loads(command("record", "stop", "--wait", "--json",
-                                             "--timeout", "210",
-                                             "--wait-file", str(transcript)))
-                text = outcome.get("text", "").strip()
-                if outcome.get("status") == "ok" and text:
-                    time.sleep(0.3)  # Let the user release Super as well as V.
-                    lines = text.splitlines()
-                    for index, line in enumerate(lines):
-                        if index:
-                            subprocess.run([WTYPE, "-M", "shift", "-k", "Return", "-m", "shift"], check=True)
-                        if line:
-                            subprocess.run([WTYPE, "--", line], check=True)
-                    subprocess.run([WTYPE, "-k", "Return"], check=True)
-            finally:
-                transcript.unlink(missing_ok=True)
-                save_state({})
+            finishing = state | {"mode": "finishing", "token": state.get("token", uuid.uuid4().hex)}
+            save_state(finishing)
+        elif state.get("mode") not in {"finishing", "recovering"}:
+            save_state({})
+    if finishing is None:
+        return
+    transcript = Path(finishing["transcript"])
+    token = finishing["token"]
+    try:
+        # Never hold the shortcut lock while waiting for NPU completion.
+        result = command("record", "stop", "--wait", "--json",
+                         "--timeout", str(WAIT_TIMEOUT), "--wait-file", str(transcript),
+                         timeout=WAIT_TIMEOUT + COMMAND_TIMEOUT, token=token)
+        if not result:
             return
-        save_state({})
+        outcome = json.loads(result)
+        text = outcome.get("text", "").strip()
+        if outcome.get("status") == "ok" and text:
+            time.sleep(0.3)
+            for index, line in enumerate(text.splitlines()):
+                if index and not emit(token, "-M", "shift", "-k", "Return", "-m", "shift"):
+                    return
+                if line and not emit(token, "--", line):
+                    return
+            emit(token, "-k", "Return")
+    finally:
+        transcript.unlink(missing_ok=True)
+        Path(str(transcript) + ".done").unlink(missing_ok=True)
+        with locked():
+            if current(token):
+                save_state({})
 
 
 if __name__ == "__main__":

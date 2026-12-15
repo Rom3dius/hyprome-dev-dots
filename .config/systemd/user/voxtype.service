@@ -12,6 +12,8 @@ ExecStart=%h/.local/bin/voxtype daemon
 Environment=PATH=%h/.local/libexec/voxtype:%h/.local/bin:/usr/local/bin:/usr/bin
 Restart=on-failure
 RestartSec=3
+# HTTP workers and keyboard subprocesses must not hold recovery for 90 seconds.
+TimeoutStopSec=3
 
 [Install]
 WantedBy=graphical-session.target

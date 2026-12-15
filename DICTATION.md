@@ -57,6 +57,15 @@ runtime file; no synthetic keys are sent while the shortcut is held.
 Failed or empty recordings never submit. Stopping a tap recording never
 submits. Open settings with `~/.local/bin/voxtype configure` or the tray menu.
 
+Stopping the microphone and finishing transcription are separate steps.
+Long recordings may keep revising text after the first stop tap. If you
+want to stop waiting, tap **Super+V again**: this resets dictation, keeps text
+already typed, and discards pending words. The same extra tap cancels a
+hold-to-submit session that is waiting or typing; a cancelled session never
+presses Enter afterward. Once finalization finishes normally, Super+V starts
+a new recording as usual. Recovery restarts only Voxtype and has a three-second
+service shutdown limit; the chat and NPU model services stay running.
+
 Live words and revisions use a small patch against upstream commit
 `7e856650c75f0a04ca3218be4c3562c85c61fa69`. It enables Voxtype's existing
 sliding-window engine for the remote backend. Every 0.8 seconds it requests

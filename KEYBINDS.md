@@ -124,6 +124,7 @@ almost exactly (same `wpctl`/`brightnessctl` commands).
 |---|---|
 | Tap `SUPER + V` | Record; tap again to insert the completed transcript without sending |
 | Hold `SUPER + V` | After 300 ms, record until release, then transcribe and press Enter |
+| Tap `SUPER + V` while dictation is finishing | Cancel pending dictation and keep text already typed |
 
 Settings: `voxtype configure`, or Settings from the tray menu. Transcription
 runs locally through llama-swap and FastFlowLM's NPU Whisper `whisper-v3:turbo`
